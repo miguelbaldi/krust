@@ -317,7 +317,7 @@ impl Component for MessagesSendDialogModel {
             selected_multi_format: None,
             is_multiple: false,
             signal_handlers: vec![],
-            headers_wrapper: headers_wrapper,
+            headers_wrapper,
         };
         let partitions_combo = model.partitions_combo.widget();
         let multi_format_combo = model.multi_format_combo.widget();
@@ -588,7 +588,6 @@ impl MessagesSendDialogModel {
         let messages: Vec<KrustMessage> = messages
             .iter()
             .map(|m| KrustMessage {
-                topic: topic.clone(),
                 partition,
                 offset: 0,
                 key: Some(m.0.clone()),
@@ -722,7 +721,6 @@ impl MessagesSendDialogModel {
         info!("Headers size: {}", selected_headers.len());
         if !value.is_empty() {
             let message = KrustMessage {
-                topic: topic.clone(),
                 partition,
                 offset: 0,
                 key: key.first().cloned(),

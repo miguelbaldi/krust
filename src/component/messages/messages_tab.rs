@@ -136,7 +136,7 @@ pub enum MessagesTabMsg {
 pub enum CommandMsg {
     Data(MessagesResponse),
     CopyToClipboard(String, String),
-    RefreshTotalCounterResult(String, usize),
+    RefreshTotalCounterResult(String, isize),
     MessagesResendResult(String, Option<()>),
 }
 
@@ -747,14 +747,12 @@ impl FactoryComponent for MessagesTabModel {
             }
             MessagesTabMsg::CopyMessages(copy) => {
                 info!("copy selected messages");
-                let topic = self.topic.clone().unwrap().name;
                 let mut selected_items = vec![];
                 for i in 0..self.messages_wrapper.selection_model.n_items() {
                     if self.messages_wrapper.selection_model.is_selected(i) {
                         let item = self.messages_wrapper.get_visible(i).unwrap();
                         selected_items.push(KrustMessage {
                             headers: item.borrow().headers.clone(),
-                            topic: topic.clone(),
                             partition: item.borrow().partition,
                             offset: item.borrow().offset,
                             key: Some(item.borrow().key.clone()),
@@ -789,7 +787,6 @@ impl FactoryComponent for MessagesTabModel {
                         let item = self.messages_wrapper.get_visible(i).unwrap();
                         selected_items.push(KrustMessage {
                             headers: item.borrow().headers.clone(),
-                            topic: topic.clone(),
                             partition: item.borrow().partition,
                             offset: item.borrow().offset,
                             key: match copy {
@@ -868,7 +865,7 @@ impl FactoryComponent for MessagesTabModel {
                             .add_filter(move |item| item.value.contains(search_term.as_str()));
                         let total = widgets.messages_view.model().unwrap().n_items();
                         info!("Total messages::{}", total);
-                        fill_pagination(widgets, total as usize, 0);
+                        fill_pagination(widgets, total as isize, 0);
                     }
                     MessagesMode::Cached { refresh: _ } => (),
                 };
@@ -905,7 +902,7 @@ impl FactoryComponent for MessagesTabModel {
                     self.token = CancellationToken::new();
                 }
                 let page_size = self.page_size;
-                let page: usize = widgets
+                let page: isize = widgets
                     .pag_current_entry
                     .text()
                     .to_string()
@@ -1215,19 +1212,19 @@ fn on_loading(widgets: &mut MessagesTabModelWidgets, enabled: bool) {
     widgets.max_messages.set_sensitive(enabled);
 }
 
-fn fill_pagination(widgets: &mut MessagesTabModelWidgets, total: usize, page_size: u16) {
-    let current_page: usize = widgets
+fn fill_pagination(widgets: &mut MessagesTabModelWidgets, total: isize, page_size: u16) {
+    let current_page: isize = widgets
         .pag_current_entry
         .text()
         .to_string()
-        .parse::<usize>()
+        .parse::<isize>()
         .unwrap_or_default();
 
     widgets.pag_total_entry.set_text(total.to_string().as_str());
     widgets
         .pag_current_entry
         .set_text(current_page.to_string().as_str());
-    let pages = ((total as f64) / (page_size as f64)).ceil() as usize;
+    let pages = ((total as f64) / (page_size as f64)).ceil() as isize;
     widgets.pag_last_entry.set_text(pages.to_string().as_str());
 
     info!(

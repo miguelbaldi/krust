@@ -2,7 +2,6 @@
 // Copyright (c) 2024, Miguel A. Baldi Hörlle <miguel.horlle@gmail.com>. All rights reserved. Use of
 // this source code is governed by the GPL-3.0 license that can be
 // found in the COPYING file.
-
 #![warn(clippy::print_stderr)]
 #![warn(clippy::print_stdout)]
 #![warn(clippy::todo)]
@@ -10,6 +9,7 @@
 mod backend;
 mod component;
 pub mod config;
+pub mod encryption;
 mod modals;
 
 pub use backend::repository::Repository;

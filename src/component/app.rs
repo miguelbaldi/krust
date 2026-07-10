@@ -434,7 +434,8 @@ impl Component for AppModel {
                                 conn_to_update.security_type = new_conn.security_type;
                                 conn_to_update.sasl_mechanism = new_conn.sasl_mechanism;
                                 conn_to_update.sasl_username = new_conn.sasl_username;
-                                conn_to_update.sasl_password = new_conn.sasl_password;
+                                conn_to_update.sasl_password_encrypted =
+                                    new_conn.sasl_password_encrypted;
                                 conn_to_update.color = new_conn.color;
                                 conn_to_update.timeout = new_conn.timeout;
                             }
@@ -581,8 +582,16 @@ impl AppModelWidgets {
             adw::LengthUnit::Px,
         ));
         breakpoint.add_setter(&self.main_paned, "collapsed", Some(&true.to_value()));
-        breakpoint.add_setter(&self.main_paned, "enable-show-gesture", Some(&true.to_value()));
-        breakpoint.add_setter(&self.main_paned, "enable-hide-gesture", Some(&true.to_value()));
+        breakpoint.add_setter(
+            &self.main_paned,
+            "enable-show-gesture",
+            Some(&true.to_value()),
+        );
+        breakpoint.add_setter(
+            &self.main_paned,
+            "enable-hide-gesture",
+            Some(&true.to_value()),
+        );
         breakpoint.add_setter(&self.toggle_pane_button, "visible", Some(&true.to_value()));
         let _toggle_sidebar_binding = self
             .toggle_pane_button

@@ -34,7 +34,7 @@ use crate::{
 pub struct TopicListItem {
     topic_name: String,
     connection_name: String,
-    connection_id: usize,
+    connection_id: isize,
     cache_folder_size: usize,
     topic_size: usize,
     sender: ComponentSender<CacheManagerDialogModel>,
@@ -45,7 +45,7 @@ impl TopicListItem {
     fn new(
         topic_name: String,
         conn_name: String,
-        conn_id: usize,
+        conn_id: isize,
         cache_folder_size: usize,
         topic_size: usize,
         sender: ComponentSender<CacheManagerDialogModel>,
@@ -266,7 +266,7 @@ pub struct CacheManagerDialogModel {
 pub enum CacheManagerDialogMsg {
     Show,
     DeleteTopicCache {
-        connection_id: usize,
+        connection_id: isize,
         topic_name: String,
     },
     Refresh,

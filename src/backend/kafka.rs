@@ -19,7 +19,7 @@ use tokio::sync::mpsc::{self, Receiver, Sender};
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::AtomicIsize;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -130,7 +130,10 @@ impl KafkaBackend {
                     )
                     .set(
                         "sasl.password",
-                        self.config.sasl_password.clone().unwrap_or_default(),
+                        self.config
+                            .sasl_password_encrypted
+                            .clone()
+                            .unwrap_or_default(),
                     )
                     //.set("sasl.jaas.config", self.config.jaas_config.clone().unwrap_or_default())
                     .set_log_level(RDKafkaLogLevel::Debug)
@@ -558,10 +561,10 @@ impl KafkaBackend {
         consumer
             .assign(&partitions)
             .expect("Can't subscribe to partition list");
-        let counter: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
-        let (tx, rx) = mpsc::channel::<KrustMessage>(32);
+        let counter: Arc<AtomicIsize> = Arc::new(AtomicIsize::new(0));
+        let (tx, rx) = mpsc::channel::<KrustMessage>(100);
         let writer_id = "worker-0".to_string();
-        let writer_counter = Arc::new(AtomicUsize::new(0));
+        let writer_counter = Arc::new(AtomicIsize::new(0));
         let writer_task = task.clone();
         let writer_repo = mrepo.clone();
         let writer_token = writer_task.token.clone().unwrap();
@@ -651,9 +654,9 @@ impl KafkaBackend {
         worker_id: String,
         mut rx: Receiver<KrustMessage>,
         task: Task,
-        counter: Arc<AtomicUsize>,
+        counter: Arc<AtomicIsize>,
         repo: MessagesRepository,
-        total: usize,
+        total: isize,
         part_last_offset_map: Arc<HashMap<i32, i64>>,
     ) {
         info!("Starting writer-{} total[{}]", worker_id, total);
@@ -706,13 +709,13 @@ impl KafkaBackend {
         timeout: Arc<Duration>,
         tx: Sender<KrustMessage>,
         consumer: Arc<BaseConsumer<CustomContext>>,
-        mcounter: Arc<AtomicUsize>,
-        total: usize,
+        mcounter: Arc<AtomicIsize>,
+        total: isize,
         part_last_offset_map: Arc<HashMap<i32, i64>>,
     ) {
         let timeout = timeout.mul_f32(3.0);
         info!("Starting consumer-{}::timeout::{:?}", worker_id, timeout);
-        let local_counter: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+        let local_counter: Arc<AtomicIsize> = Arc::new(AtomicIsize::new(0));
         loop {
             match consumer.poll(timeout) {
                 None => {
@@ -765,7 +768,6 @@ impl KafkaBackend {
                                 vec![]
                             };
                             let message = KrustMessage {
-                                topic: m.topic().to_string(),
                                 partition: m.partition(),
                                 offset: m.offset(),
                                 key: Some(key.to_string()),
@@ -866,7 +868,7 @@ impl KafkaBackend {
             .assign(&partition_list)
             .expect("Can't subscribe to partition list");
 
-        let mut messages: Vec<KrustMessage> = Vec::with_capacity(total);
+        let mut messages: Vec<KrustMessage> = Vec::with_capacity(total.cast_unsigned());
         while counter < total {
             match consumer.poll(Duration::from_secs(5)) {
                 None => warn!("Kafka timeout"),
@@ -912,7 +914,6 @@ impl KafkaBackend {
                                 vec![]
                             };
                             let message = KrustMessage {
-                                topic: m.topic().to_string(),
                                 partition: m.partition(),
                                 offset: m.offset(),
                                 key: Some(key.to_string()),

@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use thiserror::Error;
 use tracing::*;
 
+use crate::encryption::PasswordHashError;
 use crate::{KRUST_APPLICATION, KRUST_ORGANIZATION, KRUST_QUALIFIER};
 
 #[derive(Error, Debug)]
@@ -35,6 +36,8 @@ pub enum ExternalError {
     CachingError(String, String),
     #[error("Error {0}: {1}")]
     DisplayError(String, String),
+    #[error(transparent)]
+    PasswordError(#[from] PasswordHashError),
 }
 
 /// Application state that is not intended to be directly configurable by the user. The state is

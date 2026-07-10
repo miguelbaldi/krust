@@ -39,7 +39,7 @@ pub struct MessagesRequest {
     pub connection: KrustConnection,
     pub topic: KrustTopic,
     pub page_size: u16,
-    pub page: usize,
+    pub page: isize,
     pub search_order: Option<MessagesSearchOrder>,
     pub search: Option<String>,
     pub fetch: KafkaFetch,
@@ -51,14 +51,13 @@ pub struct MessagesRequest {
 pub struct MessagesResponse {
     pub task: Option<Task>,
     pub page_size: u16,
-    pub total: usize,
+    pub total: isize,
     pub messages: Vec<KrustMessage>,
     pub topic: Option<KrustTopic>,
-    pub search: Option<String>,
 }
 
 pub struct MessagesCleanupRequest {
-    pub connection_id: usize,
+    pub connection_id: isize,
     pub topic_name: String,
     pub refresh: bool,
 }
@@ -111,7 +110,7 @@ impl MessagesWorker {
             }
         }
     }
-    pub async fn count_messages(self, request: &MessagesTotalCounterRequest) -> Option<usize> {
+    pub async fn count_messages(self, request: &MessagesTotalCounterRequest) -> Option<isize> {
         let kafka = KafkaBackend::new(&request.connection);
         let mtopic = kafka
             .topic_message_count(&request.topic.name, Some(KafkaFetch::Oldest), None, None)
@@ -139,8 +138,7 @@ impl MessagesWorker {
                         total: 0,
                         messages: Vec::new(),
                         topic: Some(req.topic),
-                        page_size: req.page_size,
-                        search: req.search})
+                        page_size: req.page_size})
                 }
                 messages = self.get_messages_by_mode(&req) => {
                     messages
@@ -276,7 +274,6 @@ impl MessagesWorker {
             messages,
             topic: Some(topic),
             page_size: request.page_size,
-            search: request.search.clone(),
         })
     }
 
@@ -302,11 +299,10 @@ impl MessagesWorker {
         }
         Ok(MessagesResponse {
             task: Some(task),
-            total: messages.len(),
+            total: messages.len().cast_signed(),
             messages,
             topic: Some(request.topic.clone()),
             page_size: request.page_size,
-            search: request.search.clone(),
         })
     }
 }

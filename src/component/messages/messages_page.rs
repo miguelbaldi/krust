@@ -41,7 +41,7 @@ pub enum MessagesPageMsg {
     MenuPagePin,
     CopyTopicName,
     RefreshTopicTab {
-        connection_id: usize,
+        connection_id: isize,
         topic_name: String,
     },
 }

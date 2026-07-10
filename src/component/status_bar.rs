@@ -85,14 +85,21 @@ impl SimpleComponent for StatusBarModel {
                 self.duration = String::default();
                 self.start_marker = Some(Instant::now());
             }
+            StatusBarMsg::StartWithInfo { text } => {
+                self.is_loading = true;
+                self.text = String::default();
+                self.duration = String::default();
+                self.start_marker = Some(Instant::now());
+                if let Some(info) = text {
+                    widgets.status_banner.set_title(info.as_str());
+                }
+            }
             StatusBarMsg::StopWithInfo { text } => {
                 self.is_loading = false;
                 self.text = text.unwrap_or_default();
                 self.duration = format!(
                     "Took {:?}",
-                    self.start_marker
-                        .unwrap_or_else(Instant::now)
-                        .elapsed()
+                    self.start_marker.unwrap_or_else(Instant::now).elapsed()
                 );
             }
         }

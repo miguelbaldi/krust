@@ -256,8 +256,6 @@ pub struct TopicsTabInit {
 pub struct TopicsTabModel {
     pub current: Option<KrustConnection>,
     pub topics_wrapper: TypedColumnView<TopicListItem, gtk::SingleSelection>,
-    pub is_loading: bool,
-    pub search_text: String,
     pub create_topic: Controller<CreateTopicDialogModel>,
     pub confirmation_alert: AlertDialog,
     pub selected_topic_name: Option<String>,
@@ -281,7 +279,7 @@ pub enum TopicsTabMsg {
     Ignore,
     SelectTopic(u32),
     CacheClicked {
-        connection_id: usize,
+        connection_id: isize,
         topic_name: String,
     },
 }
@@ -443,8 +441,6 @@ impl FactoryComponent for TopicsTabModel {
         let model = TopicsTabModel {
             current: Some(connection),
             topics_wrapper: view_wrapper,
-            is_loading: false,
-            search_text: String::default(),
             create_topic,
             confirmation_alert,
             selected_topic_name: None,
