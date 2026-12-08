@@ -128,7 +128,7 @@ impl FactoryComponent for ConnectionListModel {
                 index.clone(),
                 connection.clone(),
             ))
-            .unwrap();
+            .expect("Failed to send remove output");
             //snd.input(KrustConnectionMsg::ConfirmRemove);
         });
         Self {
@@ -156,14 +156,16 @@ impl FactoryComponent for ConnectionListModel {
         match msg {
             KrustConnectionMsg::Connect => {
                 let mut conn = Repository::new();
-                let conn = conn.connection_by_id(self.id.unwrap()).unwrap();
+                let conn = conn
+                    .connection_by_id(self.id.unwrap())
+                    .expect("Failed to get connection by ID");
                 let css_provider = gtk::CssProvider::new();
                 let color = conn
                     .color
                     .clone()
                     .unwrap_or("rgb(183, 243, 155)".to_string());
                 let color = color.as_str();
-                let css_class = format!("custom_color_{}", self.id.unwrap());
+                let css_class = format!("custom_color_{}", self.id.expect("Failed to get ID"));
                 css_provider.load_from_string(
                     format!(".{} {{ background: {};}}", css_class, color).as_str(),
                 );
@@ -179,7 +181,7 @@ impl FactoryComponent for ConnectionListModel {
                 let conn: KrustConnection = self.into();
                 sender
                     .output(KrustConnectionOutput::ShowTopics(conn))
-                    .unwrap();
+                    .expect("Failed to send show topics output");
             }
             KrustConnectionMsg::Disconnect => {
                 info!("Disconnect request for {}", self.name);
@@ -192,11 +194,13 @@ impl FactoryComponent for ConnectionListModel {
                 info!("Edit request for {}", self.name);
                 sender
                     .output(KrustConnectionOutput::Edit(index, self.into()))
-                    .unwrap();
+                    .expect("Failed to send edit output");
             }
             KrustConnectionMsg::Remove => {
                 info!("Delete request for {}", self.name);
-                let main_window = main_application().active_window().unwrap();
+                let main_window = main_application()
+                    .active_window()
+                    .expect("No active window found");
                 self.confirm_delete_alert.present(Some(&main_window));
             }
             KrustConnectionMsg::Refresh => {
@@ -208,7 +212,7 @@ impl FactoryComponent for ConnectionListModel {
                         .clone()
                         .unwrap_or("rgb(183, 243, 155)".to_string());
                     let color = color.as_str();
-                    let css_class = format!("custom_color_{}", self.id.unwrap());
+                    let css_class = format!("custom_color_{}", self.id.expect("Failed to get ID"));
                     css_provider.load_from_string(
                         format!(".{} {{ background: {};}}", css_class, color).as_str(),
                     );

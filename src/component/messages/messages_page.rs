@@ -6,8 +6,11 @@
 // See: https://gitlab.gnome.org/GNOME/gtk/-/issues/5644
 use crate::{
     backend::repository::{KrustConnection, KrustTopic},
-    component::{colorize_widget_by_connection, get_tab_by_title},
-    AppMsg, Repository, TOASTER_BROKER,
+    component::{
+        colorize_widget_by_connection, get_tab_by_title,
+        status_bar::{StatusBarMode, StatusBarMsg, STATUS_BROKER},
+    },
+    Repository,
 };
 use adw::prelude::*;
 use adw::TabPage;
@@ -15,7 +18,6 @@ use copypasta::{ClipboardContext, ClipboardProvider};
 use relm4::{actions::RelmAction, factory::FactoryVecDeque, *};
 
 use tracing::*;
-use uuid::Uuid;
 
 use super::messages_tab::{MessagesTabInit, MessagesTabModel, MessagesTabMsg};
 
@@ -209,15 +211,19 @@ impl Component for MessagesPageModel {
                     let topic = self.get_model_by_tab_page(page);
                     if let Some(topic) = topic {
                         let topic_name = topic.name.clone();
-                        let id = Uuid::new_v4();
-                        TOASTER_BROKER
-                            .send(AppMsg::ShowToast(id.to_string(), "Copied!".to_string()));
+                        STATUS_BROKER.send(StatusBarMsg::StartWithInfo {
+                            text: Some("Copying...".to_string()),
+                            mode: Some(StatusBarMode::default()),
+                        });
                         self.clipboard
                             .set_contents(topic_name)
                             .unwrap_or_else(|err| {
                                 warn!("unable to store topic name in clipboard: {}", err);
                             });
-                        TOASTER_BROKER.send(AppMsg::HideToast(id.to_string()));
+                        STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                            text: Some("Copied!".to_string()),
+                            mode: Some(StatusBarMode::default()),
+                        });
                     }
                 }
             }

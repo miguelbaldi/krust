@@ -8,9 +8,7 @@ use std::path::PathBuf;
 use tracing::*;
 
 use crate::{
-    component::settings_dialog::MessagesSortOrder,
-    config::{ensure_app_config_dir, ExternalError},
-    DATE_TIME_FORMAT, DATE_TIME_WITH_MILLIS_FORMAT,
+    DATE_TIME_FORMAT, DATE_TIME_WITH_MILLIS_FORMAT, component::settings_dialog::MessagesSortOrder, config::{ExternalError, ensure_app_config_dir, ensure_path_dir},
 };
 
 /// Application global settings
@@ -90,5 +88,5 @@ fn settings_path() -> Result<PathBuf, ExternalError> {
 }
 
 fn default_cache_path() -> Result<PathBuf, ExternalError> {
-    Ok(ensure_app_config_dir()?.join("cache"))
+    ensure_path_dir(&ensure_app_config_dir()?.join("cache"))
 }

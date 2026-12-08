@@ -258,7 +258,12 @@ impl KafkaBackend {
         }
         partitions
     }
-    pub async fn send_messages(&self, topic: &String, messages: &[KrustMessage]) {
+    pub async fn send_messages(
+        &self,
+        topic: &String,
+        messages: &[KrustMessage],
+        task: Option<Task>,
+    ) {
         info!("[send_messages] creating producer for topic {}", topic);
         let producer: FutureProducer = self.producer().expect("Producer creation failed");
         let producer = producer.borrow();
@@ -293,9 +298,19 @@ impl KafkaBackend {
             })
             .collect::<Vec<_>>();
         // This loop will wait until all delivery statuses have been received.
-        for future in messages_futures {
+        let total = messages.len();
+        for (idx, future) in messages_futures.into_iter().enumerate() {
             let result = future.await;
             trace!("Message sent, future completed. Result: {}", result.is_ok());
+            if let Some(task) = &task {
+                let progress_step = ((idx + 1) as f64 * 1.0) / (total as f64 * 1.0);
+                TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), progress_step));
+            }
+        }
+        if total == 0 {
+            if let Some(task) = &task {
+                TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), 1.0));
+            }
         }
     }
 

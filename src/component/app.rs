@@ -4,7 +4,7 @@
 
 //! Application entrypoint.
 
-use std::{collections::HashMap, time::Duration};
+use std::collections::HashMap;
 
 use adw::{prelude::*, Toast};
 use gtk::glib;
@@ -14,7 +14,6 @@ use relm4::{
     factory::FactoryVecDeque,
     main_adw_application,
     prelude::*,
-    MessageBroker,
 };
 use relm4_components::alert::{Alert, AlertMsg, AlertResponse, AlertSettings};
 use tracing::*;
@@ -60,8 +59,6 @@ pub enum AppMsg {
     ShowSettings,
     ShowCacheManager,
     SavedSettings,
-    ShowToast(String, String),
-    HideToast(String),
 }
 
 #[derive(Debug)]
@@ -70,7 +67,6 @@ pub enum AppCommand {
 }
 
 pub struct AppModel {
-    toaster: Toaster,
     toasts: HashMap<String, Toast>,
     _status_bar: Controller<StatusBarModel>,
     _task_manager: Controller<TaskManagerModel>,
@@ -91,7 +87,7 @@ relm4::new_stateless_action!(pub(super) ShortcutsAction, WindowActionGroup, "sho
 relm4::new_stateless_action!(AboutAction, WindowActionGroup, "about");
 relm4::new_stateless_action!(pub(super) CacheManagerAction, WindowActionGroup, "cache-manager");
 
-pub static TOASTER_BROKER: MessageBroker<AppMsg> = MessageBroker::new();
+// pub static TOASTER_BROKER: MessageBroker<AppMsg> = MessageBroker::new();
 
 #[relm4::component(pub)]
 impl Component for AppModel {
@@ -200,6 +196,7 @@ impl Component for AppModel {
                             #[wrap(Some)]
                             set_child = &gtk::Box {
                                 set_orientation: gtk::Orientation::Vertical,
+                                status_bar.widget() -> &gtk::Box {},
                                 #[name(main_stack)]
                                 gtk::Stack {
                                     add_child = &gtk::Box {
@@ -318,7 +315,7 @@ impl Component for AppModel {
 
         let about_sender = about_dialog.sender().clone();
         let about_action = RelmAction::<AboutAction>::new_stateless(move |_| {
-            about_sender.send(()).unwrap();
+            about_sender.send(()).expect("Failed to send about message");
         });
 
         let cm_sender = sender.clone();
@@ -344,7 +341,6 @@ impl Component for AppModel {
             Err(e) => error!("error loading connections: {:?}", e),
         }
         let model = AppModel {
-            toaster,
             toasts: HashMap::new(),
             _status_bar: status_bar,
             _task_manager: task_manager,
@@ -383,18 +379,6 @@ impl Component for AppModel {
         _: &Self::Root,
     ) {
         match msg {
-            AppMsg::ShowToast(id, text) => {
-                let toast = adw::Toast::builder().title(text).timeout(0).build();
-                self.toasts.insert(id, toast.clone());
-                self.toaster.add_toast(toast);
-            }
-            AppMsg::HideToast(id) => {
-                info!("hide_toast::{}", &id);
-                let command_sender = sender.command_sender().clone();
-                gtk::glib::timeout_add_once(Duration::from_secs(1), move || {
-                    command_sender.emit(AppCommand::LateHide(id));
-                });
-            }
             AppMsg::CloseIgnore => (),
             AppMsg::CloseRequest => {
                 self.close_dialog.emit(AlertMsg::Show);
@@ -464,14 +448,14 @@ impl Component for AppModel {
                     .connections
                     .guard()
                     .get(idx as usize)
-                    .unwrap()
+                    .expect("Failed to get connection at index")
                     .is_connected;
                 if is_connected {
                     let conn: KrustConnection = self
                         .connections
                         .guard()
                         .get_mut(idx as usize)
-                        .unwrap()
+                        .expect("Failed to get mutable connection at index")
                         .into();
                     info!(
                         "|-->Show edit connection page for index {:?} - {:?}",
@@ -486,7 +470,7 @@ impl Component for AppModel {
             AppMsg::RemoveConnection(index, conn) => {
                 info!("Removing connection {:?}::{:?}", index, conn);
                 let mut repo = Repository::new();
-                let result = repo.delete_connection(conn.id.unwrap());
+                let result = repo.delete_connection(conn.id.expect("Failed to get connection ID"));
                 match result {
                     Ok(_) => {
                         self.connections.guard().remove(index.current_index());

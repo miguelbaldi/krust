@@ -49,7 +49,6 @@ pub struct MessagesRequest {
 
 #[derive(Debug, Clone)]
 pub struct MessagesResponse {
-    pub task: Option<Task>,
     pub page_size: u16,
     pub total: isize,
     pub messages: Vec<KrustMessage>,
@@ -134,7 +133,6 @@ impl MessagesWorker {
                     TASK_MANAGER_BROKER.send(TaskManagerMsg::RemoveTask(task.unwrap()));
                     // The token was cancelled
                     Ok(MessagesResponse {
-                        task: req.task,
                         total: 0,
                         messages: Vec::new(),
                         topic: Some(req.topic),
@@ -269,7 +267,6 @@ impl MessagesWorker {
             .unwrap();
         TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), 1.0));
         Ok(MessagesResponse {
-            task: Some(task),
             total,
             messages,
             topic: Some(topic),
@@ -298,7 +295,6 @@ impl MessagesWorker {
             TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), 1.0));
         }
         Ok(MessagesResponse {
-            task: Some(task),
             total: messages.len().cast_signed(),
             messages,
             topic: Some(request.topic.clone()),

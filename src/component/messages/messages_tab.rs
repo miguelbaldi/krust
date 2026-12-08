@@ -22,15 +22,14 @@ use relm4::{
 use relm4_components::simple_combo_box::{SimpleComboBox, SimpleComboBoxMsg};
 use tokio_util::sync::CancellationToken;
 use tracing::*;
-use uuid::Uuid;
 
 use crate::backend::kafka::KafkaBackend;
 use crate::backend::repository::{KrustTopicCache, MessagesSearchOrder};
 use crate::backend::settings::Settings;
 use crate::backend::worker::MessagesTotalCounterRequest;
 use crate::component::settings_dialog::MessagesSortOrder;
+use crate::component::status_bar::StatusBarMode;
 use crate::component::task_manager::{Task, TaskManagerMsg, TaskVariant, TASK_MANAGER_BROKER};
-use crate::modals::utils::show_error_alert;
 use crate::{
     backend::{
         kafka::KafkaFetch,
@@ -48,7 +47,6 @@ use crate::{
     },
     Repository,
 };
-use crate::{AppMsg, TOASTER_BROKER};
 
 use super::message_viewer::{MessageViewerModel, MessageViewerMsg};
 use super::messages_cache_settings_dialog::{
@@ -135,9 +133,9 @@ pub enum MessagesTabMsg {
 #[derive(Debug)]
 pub enum CommandMsg {
     Data(MessagesResponse),
-    CopyToClipboard(String, String),
-    RefreshTotalCounterResult(String, isize),
-    MessagesResendResult(String, Option<()>),
+    CopyToClipboard(String),
+    RefreshTotalCounterResult(isize),
+    MessagesResendResult(Option<()>),
 }
 
 pub const AVAILABLE_PAGE_SIZES: [u16; 7] = [1000, 2000, 5000, 7000, 10000, 20000, 50000];
@@ -762,9 +760,10 @@ impl FactoryComponent for MessagesTabModel {
                     }
                 }
                 sender.spawn_oneshot_command(move || {
-                    let id = Uuid::new_v4();
-                    TOASTER_BROKER
-                        .send(AppMsg::ShowToast(id.to_string(), "Copying...".to_string()));
+                    STATUS_BROKER.send(StatusBarMsg::StartWithInfo {
+                        text: Some("Copying...".to_string()),
+                        mode: Some(StatusBarMode::Info),
+                    });
                     let data = match copy {
                         Copy::AllAsCsv => copy_all_as_csv(&selected_items),
                         Copy::KeyValue => copy_key_value(&selected_items),
@@ -772,9 +771,9 @@ impl FactoryComponent for MessagesTabModel {
                         Copy::Key => copy_key(&selected_items),
                     };
                     if let Ok(data) = data {
-                        CommandMsg::CopyToClipboard(id.to_string(), data)
+                        CommandMsg::CopyToClipboard(data)
                     } else {
-                        CommandMsg::CopyToClipboard(id.to_string(), String::default())
+                        CommandMsg::CopyToClipboard(String::default())
                     }
                 });
             }
@@ -800,17 +799,18 @@ impl FactoryComponent for MessagesTabModel {
                 }
                 selected_items.sort_by(|a, b| a.timestamp.partial_cmp(&b.timestamp).unwrap());
                 let connection = self.connection.clone().unwrap();
+                let task = Task::new(TaskVariant::SendMessages, Some(topic.clone()), None);
+                TASK_MANAGER_BROKER.send(TaskManagerMsg::AddTask(task.clone()));
                 sender.oneshot_command(async move {
-                    let id = Uuid::new_v4();
-                    TOASTER_BROKER.send(AppMsg::ShowToast(
-                        id.to_string(),
-                        "Resending...".to_string(),
-                    ));
+                    STATUS_BROKER.send(StatusBarMsg::StartWithInfo {
+                        text: Some("Resending...".to_string()),
+                        mode: Some(StatusBarMode::Info),
+                    });
                     debug!("sending messages::{:?}", &selected_items);
                     // Run async background task
                     let kafka = KafkaBackend::new(&connection);
-                    kafka.send_messages(&topic, &selected_items).await;
-                    CommandMsg::MessagesResendResult(id.to_string(), Some(()))
+                    kafka.send_messages(&topic, &selected_items, Some(task)).await;
+                    CommandMsg::MessagesResendResult(Some(()))
                 });
             }
             MessagesTabMsg::Open(connection, topic) => {
@@ -921,7 +921,10 @@ impl FactoryComponent for MessagesTabModel {
                     Some(task_name),
                     Some(self.token.clone()),
                 );
-                TOASTER_BROKER.send(AppMsg::ShowToast(task.id.clone(), "Working...".to_string()));
+                STATUS_BROKER.send(StatusBarMsg::StartWithInfo {
+                    text: Some("Working...".to_string()),
+                    mode: Some(StatusBarMode::Info),
+                });
                 TASK_MANAGER_BROKER.send(TaskManagerMsg::AddTask(task.clone()));
                 let cache = self.cache_settings.clone();
                 sender.oneshot_command(async move {
@@ -1028,15 +1031,10 @@ impl FactoryComponent for MessagesTabModel {
             }
             MessagesTabMsg::RefreshTotalCounter => {
                 info!("refreshing total counter");
-                let task = Task::new(
-                    TaskVariant::FetchMessages,
-                    Some("refresh_total_counter".to_string()),
-                    None,
-                );
-                TOASTER_BROKER.send(AppMsg::ShowToast(
-                    task.id.clone(),
-                    "Counting messages...".to_string(),
-                ));
+                STATUS_BROKER.send(StatusBarMsg::StartWithInfo {
+                    text: Some("Counting messages...".to_string()),
+                    mode: Some(StatusBarMode::Info),
+                });
                 let conn = self.connection.clone().unwrap();
                 let topic = self.topic.clone().unwrap();
                 sender.oneshot_command(async move {
@@ -1050,7 +1048,7 @@ impl FactoryComponent for MessagesTabModel {
                         .await
                         .unwrap_or_default();
                     debug!("selected topic {} with {} messages", topic.name, &total,);
-                    CommandMsg::RefreshTotalCounterResult(task.id, total)
+                    CommandMsg::RefreshTotalCounterResult(total)
                 });
             }
             MessagesTabMsg::StopGetMessages => {
@@ -1059,6 +1057,7 @@ impl FactoryComponent for MessagesTabModel {
                 on_loading(widgets, true);
                 STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
                     text: Some("Operation cancelled!".to_string()),
+                    mode: Some(StatusBarMode::Warning),
                 });
             }
             MessagesTabMsg::UpdateMessages(response) => {
@@ -1125,9 +1124,9 @@ impl FactoryComponent for MessagesTabModel {
                     widgets.cache_timestamp.set_label("");
                     widgets.cache_timestamp.set_visible(false);
                 }
-                TOASTER_BROKER.send(AppMsg::HideToast(response.task.clone().unwrap().id.clone()));
                 STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
                     text: Some(format!("{} messages loaded!", self.messages_wrapper.len())),
+                    mode: Some(StatusBarMode::Info),
                 });
             }
             MessagesTabMsg::OpenMessage(message_idx) => {
@@ -1149,31 +1148,45 @@ impl FactoryComponent for MessagesTabModel {
         sender: FactorySender<Self>,
     ) {
         match message {
-            CommandMsg::MessagesResendResult(task_id, result) => {
-                if result.is_some() {
-                    info!("messages resent!");
+            CommandMsg::MessagesResendResult(result) => {
+                let (message, mode) = if result.is_some() {
+                    ("Messages resent!".to_string(), StatusBarMode::Info)
                 } else {
-                    let main_window = main_application().active_window().unwrap();
-                    show_error_alert(&main_window, "Unable to send messages".to_string());
-                }
-                TOASTER_BROKER.send(AppMsg::HideToast(task_id));
+                    // let main_window = main_application().active_window().unwrap();
+                    // show_error_alert(&main_window, "Unable to send messages".to_string());
+                    ("Unable to send messages".to_string(), StatusBarMode::Error)
+                };
+                STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                    text: Some(message),
+                    mode: Some(mode),
+                });
             }
             CommandMsg::Data(messages) => {
                 sender.input(MessagesTabMsg::UpdateMessages(Box::new(messages)))
             }
-            CommandMsg::CopyToClipboard(id, data) => {
+            CommandMsg::CopyToClipboard(data) => {
                 let data_size = format_size(data.len(), DECIMAL);
                 info!("setting text to clipboard: {}", data_size);
-                self.clipboard.set_contents(data).unwrap_or_else(|err| {
-                    warn!("Unable to store text in clipboard: {}", err);
+                let (message, mode) = match self.clipboard.set_contents(data) {
+                    Ok(_) => ("Copied!".to_string(), StatusBarMode::Info),
+                    Err(err) => {
+                        let error_message = format!("Unable to store text in clipboard: {}", err);
+                        (error_message, StatusBarMode::Error)
+                    }
+                };
+                STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                    text: Some(message),
+                    mode: Some(mode),
                 });
-                TOASTER_BROKER.send(AppMsg::HideToast(id));
             }
-            CommandMsg::RefreshTotalCounterResult(id, total) => {
+            CommandMsg::RefreshTotalCounterResult(total) => {
                 widgets
                     .total_counter_entry
                     .set_text(total.to_string().as_str());
-                TOASTER_BROKER.send(AppMsg::HideToast(id));
+                STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                    text: None,
+                    mode: None,
+                });
             }
         }
     }

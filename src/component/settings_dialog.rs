@@ -276,7 +276,9 @@ impl Component for SettingsDialogModel {
                 sender.input(SettingsDialogMsg::Save);
             }
             SettingsDialogMsg::Show => {
-                let parent = &relm4::main_application().active_window().unwrap();
+                let parent = &relm4::main_application()
+                    .active_window()
+                    .expect("No active window found");
                 let current_settings = Settings::read().unwrap_or_default();
                 self.cache_dir = current_settings.cache_dir;
                 self.is_full_timestamp = current_settings.is_full_timestamp;

@@ -1,31 +1,34 @@
 # KRust
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-[![Linux Build](https://img.shields.io/badge/Linux-Build%20Status-green)](https://github.com/miguelbaldi/krust/actions)
+[![Linux Build](https://img.shields.io/github/actions/workflow/status/miguelbaldi/krust/build_and_publish.yml?branch=main&label=Linux%20Build&style=flat)](https://github.com/miguelbaldi/krust/actions)
+[![Rust](https://img.shields.io/badge/Rust-1.92+-orange.svg)](https://www.rust-lang.org/tools/install)
 [![Downloads](https://img.shields.io/badge/Downloads-AppImage%2C%20RPM%2C%20DEB%2C%20Windows-blue)](https://github.com/miguelbaldi/krust/releases)
 
 A Kafka desktop client built with Rust, GTK4, and libadwaita.
 
+## Screenshot
+
+<div align="center">
+  <img src="https://placehold.co/800x500/1a1a2e/00ff88?text=KRust+Main+Window&font=roboto" alt="KRust Main Window" width="800">
+  <p style="font-size: 0.9em; color: #888;">Main window with connections, topics, and messages tabs</p>
+</div>
+
 ## Features
 
 - **Message Caching**: Local SQLite caching for offline message access
-- **Message Sending**: Send messages to Kafka topics
+- **Message Sending**: Send messages to Kafka topics with keys and headers
 - **Message Searching**: Full-text search across cached messages
+- **Message Headers**: View and send message headers with payloads
 - **Topic Management**: Create, list, and manage Kafka topics
-- **Connection Management**: Multiple Kafka connections with SASL support
+- **Connection Management**: Multiple Kafka connections with SASL/PLAIN/SCRAM/GSSAPI support
 - **Cross-Platform**: Linux (AppImage, RPM, DEB) and Windows support
-
-## Screenshot
-
-![Main Window](doc/screenshots/main_window.png)
-
-*Main window showing connections and message tabs*
 
 ## Quick Start
 
 ### Prerequisites
 
-- Rust 1.90.0 or later
+- Rust 1.92 or later
 - System dependencies (see below)
 
 ### Build and Run
@@ -48,6 +51,7 @@ Download releases for your platform:
 
 ```bash
 # Install system dependencies
+
 # Arch Linux
 pacman -Syu gtk4 libadwaita gtksourceview5 libsasl openssl
 
@@ -68,21 +72,6 @@ sudo cp target/release/krust /usr/local/bin/
 docker compose up
 ```
 
-## Configuration
-
-### Settings
-
-- **Threads**: Number of worker threads for message caching (default: 4)
-- **Connection Timeout**: Default timeout for Kafka connections (default: 5s)
-- **Cache Directory**: Location for cached messages
-- **Timestamp Format**: Full timestamp with milliseconds option
-- **Message Sorting**: Sort by offset, partition, key, or timestamp
-- **Sort Order**: Ascending or descending
-
-### Environment Variables
-
-- `GSK_RENDERER`: Graphics renderer (default: "gl")
-
 ## Usage
 
 ### Adding a Connection
@@ -94,6 +83,13 @@ docker compose up
    - Security type (plaintext or SASL)
    - SASL mechanism, username, password
    - Optional: color, timeout
+
+### Supported SASL Mechanisms
+
+- **PLAIN**: Simple username/password authentication
+- **SCRAM-SHA-256**: Salted Challenge Response Authentication
+- **SCRAM-SHA-512**: Stronger SCRAM variant
+- **GSSAPI**: Kerberos authentication (requires `cyrus-sasl-gssapi`)
 
 ### Viewing Messages
 
@@ -115,8 +111,110 @@ docker compose up
 - Use the "Send" dialog
 - Select topic and partition
 - Enter message value
-- Optional: set message key, headers
+- Optional: set message key and headers
 - Messages are sent asynchronously
+
+## Configuration
+
+### Settings
+
+- **Threads**: Number of worker threads for message caching (default: 4)
+- **Connection Timeout**: Default timeout for Kafka connections (default: 5s)
+- **Cache Directory**: Location for cached messages
+- **Timestamp Format**: Full timestamp with milliseconds option
+- **Message Sorting**: Sort by offset, partition, key, or timestamp
+- **Sort Order**: Ascending or descending
+
+### Environment Variables
+
+- `GSK_RENDERER`: Graphics renderer (default: "gl")
+
+### Keyboard Shortcuts
+
+- **Ctrl+Q**: Quit application
+- **Ctrl+E**: Edit settings
+- **Ctrl+N**: Add new connection
+- **Ctrl+H**: Show about dialog
+- **Ctrl+M**: Open cache manager
+- **Ctrl+,**: Show shortcuts help
+
+## Development
+
+### Building
+
+```bash
+# Debug build
+cargo run
+
+# Release build
+cargo build --release
+
+# Specific target
+cargo build --release --target x86_64-unknown-linux-musl
+```
+
+### Testing
+
+```bash
+# Run all tests
+cargo test
+
+# Run with test name filter
+cargo test test_name
+
+# Run tests with output
+cargo test -- --nocapture
+```
+
+### Code Quality
+
+```bash
+# Check code style
+cargo fmt --check
+
+# Run clippy linter
+cargo clippy -- -D warnings
+
+# Fix formatting
+cargo fmt
+```
+
+### Debugging
+
+```bash
+# Enable debug logging
+RUST_LOG=krust=debug cargo run
+
+# Enable trace logging
+RUST_LOG=krust=trace cargo run
+
+# View logs in real-time
+cargo run -- -v
+```
+
+## Troubleshooting
+
+### Connection Errors
+
+- **"Connection refused"**: Ensure Kafka broker is running and accessible
+- **"Authentication failed"**: Verify SASL credentials and mechanism
+- **"SSL handshake failed"**: Check SSL certificate validity
+
+### Cache Issues
+
+- **Corrupted cache**: Clear cache in Settings → Cache Manager
+- **Cache full**: Increase cache size or delete old messages
+
+### SASL Authentication
+
+- **"SASL authentication failed"**: Verify SASL mechanism matches broker configuration
+- **"GSSAPI error"**: Install `cyrus-sasl-gssapi` and configure Kerberos
+
+### Common Errors
+
+- **"Failed to initialize database"**: Check write permissions in data directory
+- **"Renderer not available"**: Set `GSK_RENDERER=gl` environment variable
+- **"No display found"**: Ensure X11/Wayland display is available
 
 ## Architecture
 
@@ -128,8 +226,8 @@ docker compose up
 │  │             │ │              │ │                 │   │
 │  └─────────────┘ └──────────────┘ └─────────────────┘   │
 └─────────────────────────────────────────────────────────┘
-                              │
-                              ▼
+                               │
+                               ▼
 ┌─────────────────────────────────────────────────────────┐
 │                  Backend Layer                          │
 │  ┌─────────────┐ ┌──────────────┐ ┌─────────────────┐   │
@@ -141,13 +239,14 @@ docker compose up
 
 ## Technology Stack
 
-- **Language**: Rust 1.90.0+
+- **Language**: Rust 1.92+
 - **UI Framework**: GTK4 with libadwaita
 - **Reactive Framework**: Relm4
 - **Kafka Client**: rdkafka
 - **Database**: SQLite with rusqlite
 - **Encryption**: Argon2id for password hashing
 - **Async**: Tokio runtime
+- **Logging**: tracing/tree
 
 ## License
 
@@ -176,4 +275,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed guidelines.
 
 ---
 
-Copyright © 2024, Miguel A. Baldi Hörlle <miguel.horlle@gmail.com>
+Copyright © 2024, Miguel A. Baldi Hörlle <miguel@baldi.dev>

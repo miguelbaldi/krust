@@ -402,7 +402,7 @@ impl Repository {
                         ,securityType TEXT
                         ,saslMechanism TEXT
                         ,saslUsername TEXT
-                        ,saslPasswordEncrypted TEXT
+                        ,saslPassword TEXT
                         ,color TEXT DEFAULT NULL
                         ,timeout INT DEFAULT NULL
                     );
@@ -471,7 +471,10 @@ impl Repository {
                 }
                 Ok(())
             }
-            Err(_error) => self.recover_and_rebuild_database(&MIGRATIONS),
+            Err(error) => {
+                error!("Migrations error: {:?}", error);
+                self.recover_and_rebuild_database(&MIGRATIONS)
+            }
         }
     }
     fn recover_and_rebuild_database(

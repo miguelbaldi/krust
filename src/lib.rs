@@ -16,7 +16,6 @@ pub use backend::repository::Repository;
 pub use backend::settings::Settings;
 pub use component::app::AppModel;
 pub use component::app::AppMsg;
-pub use component::app::TOASTER_BROKER;
 pub use component::messages::messages_tab::MessagesSearchAction;
 
 pub const KRUST_QUALIFIER: &str = "io";

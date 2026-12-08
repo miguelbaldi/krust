@@ -13,14 +13,15 @@ use gtk::Adjustment;
 use relm4::*;
 use relm4_components::simple_adw_combo_row::SimpleComboRow;
 use tracing::*;
-use uuid::Uuid;
 
 use crate::backend::kafka::{KafkaBackend, KafkaFetch};
 use crate::backend::repository::{FetchMode, KrustConnection, KrustTopic, KrustTopicCache};
 use crate::backend::worker::{MessagesCleanupRequest, MessagesWorker};
 use crate::component::messages::messages_tab::AVAILABLE_PAGE_SIZES;
+use crate::component::status_bar::StatusBarMsg;
+use crate::component::status_bar::STATUS_BROKER;
 use crate::modals::utils::build_confirmation_alert;
-use crate::{AppMsg, Repository, DATE_TIME_FORMAT, TOASTER_BROKER};
+use crate::{Repository, DATE_TIME_FORMAT};
 
 const DEFAULT_MESSAGES_PER_PARTITION: usize = 10000;
 
@@ -495,12 +496,17 @@ impl Component for MessagesCacheSettingsDialogModel {
                 }
             }
             MessagesCacheSettingsDialogMsg::CopyToClipboard(text) => {
-                let id = Uuid::new_v4();
-                TOASTER_BROKER.send(AppMsg::ShowToast(id.to_string(), "Copied!".to_string()));
+                STATUS_BROKER.send(StatusBarMsg::StartWithInfo {
+                    text: Some("Copying".to_string()),
+                    mode: None,
+                });
                 self.clipboard.set_contents(text).unwrap_or_else(|err| {
                     warn!("Unable to store text in clipboard: {}", err);
                 });
-                TOASTER_BROKER.send(AppMsg::HideToast(id.to_string()));
+                STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                    text: Some("Copied!".to_string()),
+                    mode: None,
+                });
             }
             MessagesCacheSettingsDialogMsg::DefaultPageSizeSelected(index) => {
                 self.selected_default_page_size = Some(index as u16);

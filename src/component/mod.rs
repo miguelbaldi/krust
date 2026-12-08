@@ -20,18 +20,18 @@ mod status_bar;
 pub(crate) mod task_manager;
 
 pub fn get_tab_by_title(tabbar: &TabBar, title: String) -> Option<gtk::Widget> {
-    let tab_revealer: gtk::Revealer = tabbar.first_child().and_downcast().unwrap();
-    let tab_box: gtk::Box = tab_revealer.child().and_downcast().unwrap();
-    let tab_sw: gtk::ScrolledWindow = tab_box.observe_children().item(2).and_downcast().unwrap();
-    let tab_box: gtk::Widget = tab_sw.first_child().and_downcast().unwrap();
+    let tab_revealer: gtk::Revealer = tabbar.first_child().and_downcast().expect("Failed to downcast to Revealer");
+    let tab_box: gtk::Box = tab_revealer.child().and_downcast().expect("Failed to downcast to Box");
+    let tab_sw: gtk::ScrolledWindow = tab_box.observe_children().item(2).and_downcast().expect("Failed to downcast to ScrolledWindow");
+    let tab_box: gtk::Widget = tab_sw.first_child().and_downcast().expect("Failed to downcast to Widget");
     let mut maybe_tab: Option<gtk::Widget> = None;
     for i in 0..tab_box.observe_children().n_items() {
-        let tab_gizmo: gtk::Widget = tab_box.observe_children().item(i).and_downcast().unwrap();
+        let tab_gizmo: gtk::Widget = tab_box.observe_children().item(i).and_downcast().expect("Failed to downcast to Widget");
         if tab_gizmo.css_name() == "tabboxchild" {
-            let tab: gtk::Widget = tab_gizmo.first_child().and_downcast().unwrap();
+            let tab: gtk::Widget = tab_gizmo.first_child().and_downcast().expect("Failed to downcast to Widget");
             if tab.css_name() == "tab" {
-                let ttitle: gtk::Widget = tab.observe_children().item(1).and_downcast().unwrap();
-                let ttitle: gtk::Label = ttitle.first_child().and_downcast().unwrap();
+                let ttitle: gtk::Widget = tab.observe_children().item(1).and_downcast().expect("Failed to downcast to Widget");
+                let ttitle: gtk::Label = ttitle.first_child().and_downcast().expect("Failed to downcast to Label");
                 let ttitle = ttitle.label();
                 debug!("get_tab_by_title::title={}", ttitle);
                 if ttitle == title {
@@ -52,7 +52,7 @@ pub fn colorize_widget_by_connection(conn: &KrustConnection, widget: gtk::Widget
         .clone()
         .unwrap_or("rgb(183, 243, 155)".to_string());
     let color = color.as_str();
-    let css_class = format!("custom_color_{}", conn.id.unwrap());
+    let css_class = format!("custom_color_{}", conn.id.expect("Failed to get connection ID"));
     css_provider.load_from_string(format!(".{} {{ background: {};}}", css_class, color).as_str());
     let display = widget.display();
     gtk::style_context_add_provider_for_display(

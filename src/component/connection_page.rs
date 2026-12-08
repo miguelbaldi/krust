@@ -44,7 +44,9 @@ impl SimpleComponent for ColorPickerDialog {
     }
 
     fn update_view(&self, dialog: &mut Self::Widgets, _sender: ComponentSender<Self>) {
-        let parent = &relm4::main_application().active_window().unwrap();
+        let parent = &relm4::main_application()
+            .active_window()
+            .expect("No active window found");
         let cancellable: Option<&gio::Cancellable> = None;
         dialog.choose_rgba(Some(parent), None, cancellable, |selected_color| {
             info!("color::{:?}", selected_color);
@@ -329,14 +331,14 @@ impl Component for ConnectionPageModel {
                             timeout,
                         },
                     ))
-                    .unwrap();
+                    .expect("Failed to send save output");
                 root.close();
             }
             ConnectionPageMsg::Edit(index, connection) => {
                 let idx = Some(index.clone());
                 let connection = Repository::new()
-                    .connection_by_id(connection.id.unwrap())
-                    .unwrap();
+                    .connection_by_id(connection.id.expect("Failed to get connection ID"))
+                    .expect("Failed to get connection from database");
                 let color = connection
                     .color
                     .clone()
