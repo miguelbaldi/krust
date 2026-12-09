@@ -751,7 +751,7 @@ impl FactoryComponent for MessagesTabModel {
                         let item = self.messages_wrapper.get_visible(i).unwrap();
                         selected_items.push(KrustMessage {
                             headers: item.borrow().headers.clone(),
-                            partition: item.borrow().partition,
+                            partition: Some(item.borrow().partition),
                             offset: item.borrow().offset,
                             key: Some(item.borrow().key.clone()),
                             value: item.borrow().value.clone(),
@@ -786,7 +786,7 @@ impl FactoryComponent for MessagesTabModel {
                         let item = self.messages_wrapper.get_visible(i).unwrap();
                         selected_items.push(KrustMessage {
                             headers: item.borrow().headers.clone(),
-                            partition: item.borrow().partition,
+                            partition: Some(item.borrow().partition),
                             offset: item.borrow().offset,
                             key: match copy {
                                 Copy::KeyValue => Some(item.borrow().key.clone()),
@@ -1274,7 +1274,7 @@ fn copy_all_as_csv(
         .from_writer(vec![]);
     let _ = wtr.write_record(["PARTITION", "OFFSET", "KEY", "VALUE", "TIMESTAMP"]);
     for item in selected_items {
-        let partition = item.partition;
+        let partition = item.partition.map(|p| p.to_string()).unwrap_or_default();
         let offset = item.offset;
         let key = item.key.clone();
         let value = item.value.clone();
@@ -1290,7 +1290,7 @@ fn copy_all_as_csv(
             .format(&timestamp_format)
             .to_string();
         let record = StringRecord::from(vec![
-            partition.to_string(),
+            partition,
             offset.to_string(),
             key.unwrap_or_default(),
             clean_value,

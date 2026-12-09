@@ -46,6 +46,14 @@ impl Display for MultiFormat {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PartitionMode {
+    #[default]
+    Fixed,
+    Random,
+    ByKey,
+}
+
 #[derive(Debug)]
 pub struct MessagesSendDialogModel {
     pub connection: Option<KrustConnection>,
@@ -53,7 +61,7 @@ pub struct MessagesSendDialogModel {
     pub partitions_combo: Controller<SimpleComboRow<String>>,
     pub selected_partition: Option<i32>,
     pub available_partitions: Vec<i32>,
-    pub is_random_partition: bool,
+    pub partition_mode: PartitionMode,
     pub multi_format_combo: Controller<SimpleComboRow<MultiFormat>>,
     pub selected_multi_format: Option<MultiFormat>,
     pub is_multiple: bool,
@@ -293,8 +301,8 @@ impl Component for MessagesSendDialogModel {
         let default_idx = 0;
         let partitions_combo = SimpleComboRow::builder()
             .launch(SimpleComboRow {
-                variants: vec!["Random".to_string(), "0".to_string(), "1".to_string()],
-                active_index: Some(1),
+                variants: vec!["Random".to_string(), "By key".to_string(), "0".to_string(), "1".to_string()],
+                active_index: Some(2),
             })
             .forward(
                 sender.input_sender(),
@@ -319,7 +327,7 @@ impl Component for MessagesSendDialogModel {
             partitions_combo,
             selected_partition: None,
             available_partitions: vec![],
-            is_random_partition: false,
+            partition_mode: PartitionMode::default(),
             multi_format_combo,
             selected_multi_format: None,
             is_multiple: false,
@@ -389,19 +397,26 @@ impl Component for MessagesSendDialogModel {
             MessagesSendDialogMsg::PartitionSelected(_index) => {
                 match self.partitions_combo.model().get_active_elem() {
                     Some(elem) if elem == "Random" => {
-                        self.is_random_partition = true;
+                        self.partition_mode = PartitionMode::Random;
+                        self.selected_partition = None;
+                    }
+                    Some(elem) if elem == "By key" => {
+                        self.partition_mode = PartitionMode::ByKey;
                         self.selected_partition = None;
                     }
                     Some(elem) => {
-                        self.is_random_partition = false;
+                        self.partition_mode = PartitionMode::Fixed;
                         self.selected_partition = Some(elem.parse::<i32>().unwrap_or_default());
                     }
                     None => {
-                        self.is_random_partition = false;
+                        self.partition_mode = PartitionMode::Fixed;
                         self.selected_partition = Some(0);
                     }
                 }
-                info!("selected partition {:?}", self.selected_partition);
+                info!(
+                    "selected partition mode {:?}, partition {:?}",
+                    self.partition_mode, self.selected_partition
+                );
             }
             MessagesSendDialogMsg::ToggleMultipleMessages(is_active) => {
                 self.is_multiple = is_active;
@@ -464,12 +479,12 @@ impl Component for MessagesSendDialogModel {
                     .filter_map(|p| p.parse::<i32>().ok())
                     .collect();
                 let has_partitions = !partitions.is_empty();
-                let mut variants = vec!["Random".to_string()];
+                let mut variants = vec!["Random".to_string(), "By key".to_string()];
                 variants.extend(partitions);
                 self.partitions_combo
                     .emit(SimpleComboRowMsg::UpdateData(SimpleComboRow {
                         variants,
-                        active_index: if has_partitions { Some(1) } else { Some(0) },
+                        active_index: if has_partitions { Some(2) } else { Some(0) },
                     }));
             }
             AsyncCommandOutput::SendResult => {
@@ -579,15 +594,18 @@ impl MessagesSendDialogModel {
         resolution_based
     }
 
-    fn partition_for_send(&self) -> i32 {
-        if !self.is_random_partition {
-            return self.selected_partition.unwrap_or(0);
+    fn partition_for_send(&self) -> Option<i32> {
+        match self.partition_mode {
+            PartitionMode::Fixed => Some(self.selected_partition.unwrap_or(0)),
+            PartitionMode::Random => {
+                if self.available_partitions.is_empty() {
+                    return Some(0);
+                }
+                let idx = rand::thread_rng().gen_range(0..self.available_partitions.len());
+                Some(self.available_partitions[idx])
+            }
+            PartitionMode::ByKey => None,
         }
-        if self.available_partitions.is_empty() {
-            return 0;
-        }
-        let idx = rand::thread_rng().gen_range(0..self.available_partitions.len());
-        self.available_partitions[idx]
     }
     fn send_multiple_message(
         &mut self,

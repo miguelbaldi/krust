@@ -122,7 +122,7 @@ impl Display for KrustTopic {
 
 #[derive(Debug, Clone, Default)]
 pub struct KrustMessage {
-    pub partition: i32,
+    pub partition: Option<i32>,
     pub offset: i64,
     pub key: Option<String>,
     pub value: String,
