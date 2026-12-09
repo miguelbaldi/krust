@@ -4,7 +4,7 @@
 
 services:
   krust-cross-win:
-    image: ghcr.io/miguelbaldi/gtk4-cross:rust-gtk-4.18
+    image: ghcr.io/miguelbaldi/gtk4-cross:rust-gtk-4.24
     #image: gtk4-cross-rust-4.18.6-1.7.6
     volumes:
       - .:/mnt:z
