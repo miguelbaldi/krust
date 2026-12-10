@@ -1212,7 +1212,7 @@ impl MessagesTabModel {
     }
 }
 
-fn create_clipboard() -> Box<dyn ClipboardProvider> {
+pub(super) fn create_clipboard() -> Box<dyn ClipboardProvider> {
     match ClipboardContext::new() {
         Ok(clipboard) => {
             debug!("Configured with normal clipboard");
@@ -1230,7 +1230,7 @@ fn create_clipboard() -> Box<dyn ClipboardProvider> {
 
 
 #[cfg(target_os = "linux")]
-fn create_wayland_clipboard() -> Box<dyn ClipboardProvider> {
+pub(super) fn create_wayland_clipboard() -> Box<dyn ClipboardProvider> {
     use gdk_wayland::prelude::*;
     use gdk_wayland::ffi::gdk_wayland_display_get_wl_display;
     use gdk_wayland::WaylandDisplay;

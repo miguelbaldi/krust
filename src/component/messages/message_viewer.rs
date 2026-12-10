@@ -3,7 +3,13 @@
 // found in the COPYING file.
 
 use adw::prelude::*;
-use relm4::{typed_view::column::TypedColumnView, *};
+use copypasta::ClipboardProvider;
+use gtk::gdk::Rectangle;
+use relm4::{
+    actions::{RelmAction, RelmActionGroup},
+    typed_view::column::TypedColumnView,
+    *,
+};
 use sourceview::prelude::*;
 use sourceview5::{self as sourceview, SearchContext, SearchSettings, Style};
 use tracing::info;
@@ -11,9 +17,13 @@ use tracing::info;
 use crate::{
     backend::repository::KrustHeader,
     component::messages::lists::{HeaderNameColumn, HeaderValueColumn},
+    component::status_bar::{StatusBarMode, StatusBarMsg, STATUS_BROKER},
 };
 
 use super::lists::HeaderListItem;
+
+relm4::new_action_group!(pub(super) HeadersViewActionGroup, "headers-view");
+relm4::new_stateless_action!(pub(super) CopyHeaderAction, HeadersViewActionGroup, "copy-header");
 
 #[derive(Debug)]
 pub enum MessageViewerMsg {
@@ -21,13 +31,14 @@ pub enum MessageViewerMsg {
     Clear,
     LiveSearchMessage(String),
     LiveSearchMessageNext,
+    CopyHeader,
 }
 
-#[derive(Debug)]
 pub struct MessageViewerModel {
-    headers_wrapper: TypedColumnView<HeaderListItem, gtk::NoSelection>,
+    headers_wrapper: TypedColumnView<HeaderListItem, gtk::MultiSelection>,
     search_settings: SearchSettings,
     search_context: Option<SearchContext>,
+    clipboard: Box<dyn ClipboardProvider>,
 }
 
 #[relm4::component(pub)]
@@ -36,6 +47,14 @@ impl Component for MessageViewerModel {
     type Input = MessageViewerMsg;
     type Output = ();
     type CommandOutput = ();
+
+    menu! {
+        headers_menu: {
+            section! {
+                "_Copy" => CopyHeaderAction,
+            }
+        }
+    }
 
     view! {
         #[root]
@@ -79,6 +98,9 @@ impl Component for MessageViewerModel {
                 set_name: "Value",
             },
             add_child = &gtk::Box {
+                container_add = &headers_menu_popover.clone() {
+                    set_menu_model: Some(&headers_menu),
+                },
                 gtk::ScrolledWindow {
                     set_vexpand: true,
                     set_hexpand: true,
@@ -102,21 +124,45 @@ impl Component for MessageViewerModel {
         root: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
-        let mut headers_wrapper = TypedColumnView::<HeaderListItem, gtk::NoSelection>::new();
+        let mut headers_wrapper = TypedColumnView::<HeaderListItem, gtk::MultiSelection>::new();
         headers_wrapper.append_column::<HeaderNameColumn>();
         headers_wrapper.append_column::<HeaderValueColumn>();
         let headers_view = headers_wrapper.view.clone();
+        let headers_menu_popover = gtk::PopoverMenu::builder().build();
         let search_settings = SearchSettings::builder()
             .case_sensitive(false)
             .wrap_around(true)
             //.search_text(search_text)
             .build();
+
+        #[cfg(target_os = "linux")]
+        let clipboard = super::messages_tab::create_wayland_clipboard();
+        #[cfg(not(target_os = "linux"))]
+        let clipboard = super::messages_tab::create_clipboard();
         let model = MessageViewerModel {
             headers_wrapper,
             search_settings,
             search_context: None,
+            clipboard,
         };
         let widgets = view_output!();
+
+        let mut headers_actions = RelmActionGroup::<HeadersViewActionGroup>::new();
+        let headers_menu_sender = sender.input_sender().clone();
+        headers_actions.add_action(RelmAction::<CopyHeaderAction>::new_stateless(move |_| {
+            headers_menu_sender.send(MessageViewerMsg::CopyHeader).unwrap();
+        }));
+        headers_actions.register_for_widget(&headers_menu_popover);
+
+        let gesture = gtk::GestureClick::new();
+        gesture.set_button(gtk::gdk::ffi::GDK_BUTTON_SECONDARY as u32);
+        let menu_for_gesture = headers_menu_popover.clone();
+        gesture.connect_pressed(move |gesture, _n_press, x, y| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            menu_for_gesture.set_pointing_to(Some(&Rectangle::new(x as i32, y as i32, 1, 1)));
+            menu_for_gesture.popup();
+        });
+        widgets.headers_view.add_controller(gesture);
         let sender_search_changed = sender.clone();
         widgets
             .message_search_entry
@@ -179,6 +225,7 @@ impl Component for MessageViewerModel {
                 widgets.value_source_view.queue_allocate();
 
                 self.headers_wrapper.clear();
+                self.headers_wrapper.selection_model.unselect_all();
                 for header in headers.iter() {
                     self.headers_wrapper
                         .append(HeaderListItem::new(header.clone()));
@@ -188,6 +235,41 @@ impl Component for MessageViewerModel {
                 widgets.value_source_view.buffer().set_text("");
                 widgets.value_source_view.queue_allocate();
                 self.headers_wrapper.clear();
+                self.headers_wrapper.selection_model.unselect_all();
+            }
+            MessageViewerMsg::CopyHeader => {
+                let mut lines = vec![];
+                for pos in 0..self.headers_wrapper.selection_model.n_items() {
+                    if self.headers_wrapper.selection_model.is_selected(pos) {
+                        if let Some(item) = self.headers_wrapper.get_visible(pos) {
+                            let item = item.borrow();
+                            lines.push(format!(
+                                "{}: {}",
+                                item.name,
+                                item.value.as_deref().unwrap_or_default()
+                            ));
+                        }
+                    }
+                }
+                let text = if lines.is_empty() {
+                    None
+                } else {
+                    Some(lines.join("\n"))
+                };
+                if let Some(text) = text {
+                    info!("setting header to clipboard: {}", text);
+                    let (message, mode) = match self.clipboard.set_contents(text) {
+                        Ok(_) => ("Copied!".to_string(), StatusBarMode::Info),
+                        Err(err) => (
+                            format!("Unable to store text in clipboard: {}", err),
+                            StatusBarMode::Error,
+                        ),
+                    };
+                    STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                        text: Some(message),
+                        mode: Some(mode),
+                    });
+                }
             }
             MessageViewerMsg::LiveSearchMessage(search_text) => {
                 info!("[SEARCH]Search term: [{}] ", search_text);
