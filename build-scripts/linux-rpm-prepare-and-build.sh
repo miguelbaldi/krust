@@ -10,5 +10,16 @@ set -euo pipefail
 # cargo install cargo-rpm && cargo rpm build
 cargo install cargo-generate-rpm
 cargo build --release
-cargo generate-rpm --set-metadata="version = '$(git describe)'"
+cp data/images/krust.png .
+cp data/images/krust.png icon.png
+source version.sh
+export rpm_version="$(echo $GIT_TAG_LATEST | sed 's/\-/\_/g' | sed 's/alpha/0/g' | sed 's/beta/1/g')"
+echo "Building RPM [version=$rpm_version]..."
+cargo generate-rpm --set-metadata="version = '$rpm_version'"
+echo "Building AppImage ..."
+ls -ltrha
 cargo appimage
+echo "Listing target ..."
+ls -ltrha target/
+echo "Listing target/appimage ..."
+ls -ltrha target/appimage

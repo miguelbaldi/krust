@@ -6,6 +6,7 @@ use std::{cell::RefCell, fmt::Display};
 
 use adw::prelude::*;
 use gtk::{gdk::DisplayManager, glib::SignalHandlerId};
+use rand::Rng;
 use relm4::{typed_view::column::TypedColumnView, *};
 use relm4_components::simple_adw_combo_row::{SimpleComboRow, SimpleComboRowMsg};
 use tracing::*;
@@ -16,6 +17,8 @@ use crate::{
         repository::{KrustConnection, KrustHeader, KrustMessage, KrustTopic},
     },
     component::messages::lists::{HeaderListItem, HeaderNameColumn, HeaderValueColumn},
+    component::status_bar::{StatusBarMode, StatusBarMsg, STATUS_BROKER},
+    component::task_manager::{Task, TaskManagerMsg, TaskVariant, TASK_MANAGER_BROKER},
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -43,12 +46,22 @@ impl Display for MultiFormat {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PartitionMode {
+    #[default]
+    Fixed,
+    Random,
+    ByKey,
+}
+
 #[derive(Debug)]
 pub struct MessagesSendDialogModel {
     pub connection: Option<KrustConnection>,
     pub topic: Option<KrustTopic>,
     pub partitions_combo: Controller<SimpleComboRow<String>>,
     pub selected_partition: Option<i32>,
+    pub available_partitions: Vec<i32>,
+    pub partition_mode: PartitionMode,
     pub multi_format_combo: Controller<SimpleComboRow<MultiFormat>>,
     pub selected_multi_format: Option<MultiFormat>,
     pub is_multiple: bool,
@@ -288,8 +301,8 @@ impl Component for MessagesSendDialogModel {
         let default_idx = 0;
         let partitions_combo = SimpleComboRow::builder()
             .launch(SimpleComboRow {
-                variants: vec!["0".to_string(), "1".to_string()],
-                active_index: Some(default_idx),
+                variants: vec!["Random".to_string(), "By key".to_string(), "0".to_string(), "1".to_string()],
+                active_index: Some(2),
             })
             .forward(
                 sender.input_sender(),
@@ -313,11 +326,13 @@ impl Component for MessagesSendDialogModel {
             topic,
             partitions_combo,
             selected_partition: None,
+            available_partitions: vec![],
+            partition_mode: PartitionMode::default(),
             multi_format_combo,
             selected_multi_format: None,
             is_multiple: false,
             signal_handlers: vec![],
-            headers_wrapper: headers_wrapper,
+            headers_wrapper,
         };
         let partitions_combo = model.partitions_combo.widget();
         let multi_format_combo = model.multi_format_combo.widget();
@@ -359,9 +374,9 @@ impl Component for MessagesSendDialogModel {
             }
             MessagesSendDialogMsg::Send => {
                 if self.is_multiple {
-                    self.send_multiple_message(widgets, sender.clone());
+                    self.send_multiple_message(widgets, sender.clone(), root);
                 } else {
-                    self.send_single_message(widgets, sender.clone());
+                    self.send_single_message(widgets, sender.clone(), root);
                 }
             }
             MessagesSendDialogMsg::Close => {
@@ -380,12 +395,28 @@ impl Component for MessagesSendDialogModel {
                 });
             }
             MessagesSendDialogMsg::PartitionSelected(_index) => {
-                let partition_id = match self.partitions_combo.model().get_active_elem() {
-                    Some(opt) => opt.clone().parse::<i32>().unwrap_or_default(),
-                    None => 0,
-                };
-                info!("selected partition {}", partition_id);
-                self.selected_partition = Some(partition_id);
+                match self.partitions_combo.model().get_active_elem() {
+                    Some(elem) if elem == "Random" => {
+                        self.partition_mode = PartitionMode::Random;
+                        self.selected_partition = None;
+                    }
+                    Some(elem) if elem == "By key" => {
+                        self.partition_mode = PartitionMode::ByKey;
+                        self.selected_partition = None;
+                    }
+                    Some(elem) => {
+                        self.partition_mode = PartitionMode::Fixed;
+                        self.selected_partition = Some(elem.parse::<i32>().unwrap_or_default());
+                    }
+                    None => {
+                        self.partition_mode = PartitionMode::Fixed;
+                        self.selected_partition = Some(0);
+                    }
+                }
+                info!(
+                    "selected partition mode {:?}, partition {:?}",
+                    self.partition_mode, self.selected_partition
+                );
             }
             MessagesSendDialogMsg::ToggleMultipleMessages(is_active) => {
                 self.is_multiple = is_active;
@@ -439,22 +470,36 @@ impl Component for MessagesSendDialogModel {
         widgets: &mut Self::Widgets,
         message: Self::CommandOutput,
         _sender: ComponentSender<Self>,
-        root: &Self::Root,
+        _root: &Self::Root,
     ) {
         match message {
             AsyncCommandOutput::SetPartitions(partitions) => {
-                let variants = partitions.clone();
+                self.available_partitions = partitions
+                    .iter()
+                    .filter_map(|p| p.parse::<i32>().ok())
+                    .collect();
+                let has_partitions = !partitions.is_empty();
+                let mut variants = vec!["Random".to_string(), "By key".to_string()];
+                variants.extend(partitions);
                 self.partitions_combo
                     .emit(SimpleComboRowMsg::UpdateData(SimpleComboRow {
                         variants,
-                        active_index: Some(0),
+                        active_index: if has_partitions { Some(2) } else { Some(0) },
                     }));
             }
             AsyncCommandOutput::SendResult => {
                 info!("SendResult");
+                let text = if self.is_multiple {
+                    "Messages sent!"
+                } else {
+                    "Message sent!"
+                };
+                STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                    text: Some(text.to_string()),
+                    mode: Some(StatusBarMode::Info),
+                });
                 widgets.single_message_key.buffer().set_text("");
                 widgets.single_message_value.buffer().set_text("");
-                root.close();
             }
         }
     }
@@ -549,10 +594,24 @@ impl MessagesSendDialogModel {
         resolution_based
     }
 
+    fn partition_for_send(&self) -> Option<i32> {
+        match self.partition_mode {
+            PartitionMode::Fixed => Some(self.selected_partition.unwrap_or(0)),
+            PartitionMode::Random => {
+                if self.available_partitions.is_empty() {
+                    return Some(0);
+                }
+                let idx = rand::thread_rng().gen_range(0..self.available_partitions.len());
+                Some(self.available_partitions[idx])
+            }
+            PartitionMode::ByKey => None,
+        }
+    }
     fn send_multiple_message(
         &mut self,
         widgets: &mut MessagesSendDialogModelWidgets,
         sender: ComponentSender<Self>,
+        root: &adw::Dialog,
     ) {
         let selected_multi_format: MultiFormat = self.selected_multi_format.unwrap_or_else(|| {
             *self
@@ -562,7 +621,6 @@ impl MessagesSendDialogModel {
                 .unwrap_or(&MultiFormat::default())
         });
         info!("send_multiple_message::{:?}", self.selected_multi_format);
-        let partition = self.selected_partition.unwrap_or(0);
         let topic = self.topic.clone().unwrap().name;
         let messages = match selected_multi_format {
             MultiFormat::Key => self
@@ -588,8 +646,7 @@ impl MessagesSendDialogModel {
         let messages: Vec<KrustMessage> = messages
             .iter()
             .map(|m| KrustMessage {
-                topic: topic.clone(),
-                partition,
+                partition: self.partition_for_send(),
                 offset: 0,
                 key: Some(m.0.clone()),
                 value: m.1.clone(),
@@ -597,14 +654,21 @@ impl MessagesSendDialogModel {
                 headers: selected_headers.clone(),
             })
             .collect();
-        debug!("sending messages::{:?}", &messages);
+        debug!("sending messages::{:?}", &messages.len());
+        let task = Task::new(TaskVariant::SendMessages, Some(topic.clone()), None);
+        STATUS_BROKER.send(StatusBarMsg::StartWithInfo {
+            text: Some("Sending messages...".to_string()),
+            mode: Some(StatusBarMode::Info),
+        });
+        TASK_MANAGER_BROKER.send(TaskManagerMsg::AddTask(task.clone()));
         let connection = self.connection.clone().unwrap();
         sender.oneshot_command(async move {
             // Run async background task
             let kafka = KafkaBackend::new(&connection);
-            kafka.send_messages(&topic, &messages).await;
+            kafka.send_messages(&topic, &messages, Some(task)).await;
             AsyncCommandOutput::SendResult
         });
+        root.close();
     }
     fn get_key(
         &mut self,
@@ -670,7 +734,6 @@ impl MessagesSendDialogModel {
             .buffer()
             .text(&start, &end, true)
             .to_string();
-        debug!("get_key_value::value::{}", &key);
         let key = if !key.trim().is_empty() {
             Some(key)
         } else {
@@ -706,8 +769,9 @@ impl MessagesSendDialogModel {
         &mut self,
         widgets: &mut MessagesSendDialogModelWidgets,
         sender: ComponentSender<Self>,
+        root: &adw::Dialog,
     ) {
-        let partition = self.selected_partition.unwrap_or(0);
+        let partition = self.partition_for_send();
         let topic = self.topic.clone().unwrap().name;
         let key = self.get_key(widgets, false);
         let value = self.get_value(widgets, false);
@@ -722,7 +786,6 @@ impl MessagesSendDialogModel {
         info!("Headers size: {}", selected_headers.len());
         if !value.is_empty() {
             let message = KrustMessage {
-                topic: topic.clone(),
                 partition,
                 offset: 0,
                 key: key.first().cloned(),
@@ -735,9 +798,10 @@ impl MessagesSendDialogModel {
             sender.oneshot_command(async move {
                 // Run async background task
                 let kafka = KafkaBackend::new(&connection);
-                kafka.send_messages(&topic, &messages).await;
+                kafka.send_messages(&topic, &messages, None).await;
                 AsyncCommandOutput::SendResult
             });
+            root.close();
         }
     }
 }

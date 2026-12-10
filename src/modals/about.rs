@@ -2,8 +2,8 @@
 // this source code is governed by the GPL-3.0 license that can be
 // found in the COPYING file.
 
-use fs_extra::dir::get_size;
 use adw::prelude::AdwDialogExt;
+use fs_extra::dir::get_size;
 use humansize::{format_size, DECIMAL};
 use relm4::{adw, gtk, ComponentParts, ComponentSender, SimpleComponent};
 use sysinfo::Disks;

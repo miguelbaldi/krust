@@ -34,15 +34,15 @@ pub enum KrustConnectionOutput {
 
 #[derive(Debug, Clone, Default)]
 pub struct ConnectionListModel {
-    pub id: Option<usize>,
+    pub id: Option<isize>,
     pub name: String,
     pub brokers_list: String,
     pub security_type: KrustConnectionSecurityType,
     pub sasl_mechanism: Option<String>,
     pub sasl_username: Option<String>,
-    pub sasl_password: Option<String>,
+    pub sasl_password_encrypted: Option<String>,
     pub color: Option<String>,
-    pub timeout: Option<usize>,
+    pub timeout: Option<isize>,
     pub is_connected: bool,
     pub confirm_delete_alert: AlertDialog,
     pub selected: Option<DynamicIndex>,
@@ -57,7 +57,7 @@ impl From<&mut ConnectionListModel> for KrustConnection {
             security_type: value.security_type.clone(),
             sasl_mechanism: value.sasl_mechanism.clone(),
             sasl_username: value.sasl_username.clone(),
-            sasl_password: value.sasl_password.clone(),
+            sasl_password_encrypted: value.sasl_password_encrypted.clone(),
             color: value.color.clone(),
             timeout: value.timeout,
         }
@@ -128,7 +128,7 @@ impl FactoryComponent for ConnectionListModel {
                 index.clone(),
                 connection.clone(),
             ))
-            .unwrap();
+            .expect("Failed to send remove output");
             //snd.input(KrustConnectionMsg::ConfirmRemove);
         });
         Self {
@@ -138,7 +138,7 @@ impl FactoryComponent for ConnectionListModel {
             security_type: conn.security_type,
             sasl_mechanism: conn.sasl_mechanism,
             sasl_username: conn.sasl_username,
-            sasl_password: conn.sasl_password,
+            sasl_password_encrypted: conn.sasl_password_encrypted,
             color: conn.color,
             timeout: conn.timeout,
             is_connected: false,
@@ -156,14 +156,16 @@ impl FactoryComponent for ConnectionListModel {
         match msg {
             KrustConnectionMsg::Connect => {
                 let mut conn = Repository::new();
-                let conn = conn.connection_by_id(self.id.unwrap()).unwrap();
+                let conn = conn
+                    .connection_by_id(self.id.unwrap())
+                    .expect("Failed to get connection by ID");
                 let css_provider = gtk::CssProvider::new();
                 let color = conn
                     .color
                     .clone()
                     .unwrap_or("rgb(183, 243, 155)".to_string());
                 let color = color.as_str();
-                let css_class = format!("custom_color_{}", self.id.unwrap());
+                let css_class = format!("custom_color_{}", self.id.expect("Failed to get ID"));
                 css_provider.load_from_string(
                     format!(".{} {{ background: {};}}", css_class, color).as_str(),
                 );
@@ -179,7 +181,7 @@ impl FactoryComponent for ConnectionListModel {
                 let conn: KrustConnection = self.into();
                 sender
                     .output(KrustConnectionOutput::ShowTopics(conn))
-                    .unwrap();
+                    .expect("Failed to send show topics output");
             }
             KrustConnectionMsg::Disconnect => {
                 info!("Disconnect request for {}", self.name);
@@ -192,11 +194,13 @@ impl FactoryComponent for ConnectionListModel {
                 info!("Edit request for {}", self.name);
                 sender
                     .output(KrustConnectionOutput::Edit(index, self.into()))
-                    .unwrap();
+                    .expect("Failed to send edit output");
             }
             KrustConnectionMsg::Remove => {
                 info!("Delete request for {}", self.name);
-                let main_window = main_application().active_window().unwrap();
+                let main_window = main_application()
+                    .active_window()
+                    .expect("No active window found");
                 self.confirm_delete_alert.present(Some(&main_window));
             }
             KrustConnectionMsg::Refresh => {
@@ -208,7 +212,7 @@ impl FactoryComponent for ConnectionListModel {
                         .clone()
                         .unwrap_or("rgb(183, 243, 155)".to_string());
                     let color = color.as_str();
-                    let css_class = format!("custom_color_{}", self.id.unwrap());
+                    let css_class = format!("custom_color_{}", self.id.expect("Failed to get ID"));
                     css_provider.load_from_string(
                         format!(".{} {{ background: {};}}", css_class, color).as_str(),
                     );

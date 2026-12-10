@@ -60,11 +60,13 @@ impl SidebarListItem {
                     String::from("Fetching topic")
                 }
             }
+            TaskVariant::SendMessages => String::from("Sending messages"),
         }
     }
     fn label_done(variant: &TaskVariant) -> String {
         match variant {
             TaskVariant::FetchMessages => String::from("Fetching done!"),
+            TaskVariant::SendMessages => String::from("Sending done!"),
         }
     }
 }
@@ -144,6 +146,9 @@ impl TaskListItem {
         match self.value.variant {
             TaskVariant::FetchMessages => {
                 format!("Fetching {}", &self.value.name.clone().unwrap_or_default())
+            }
+            TaskVariant::SendMessages => {
+                format!("Sending messages to {}", &self.value.name.clone().unwrap_or_default())
             }
         }
     }
@@ -238,6 +243,7 @@ pub struct TaskManagerModel {
 #[derive(Debug, Clone, PartialEq)]
 pub enum TaskVariant {
     FetchMessages,
+    SendMessages,
 }
 #[non_exhaustive]
 #[derive(Debug, Clone)]

@@ -25,8 +25,6 @@ relm4::new_stateless_action!(pub(super) CloseTabAction, ConnectionTabActionGroup
 pub struct TopicsPageModel {
     pub current: Option<KrustConnection>,
     pub topics: FactoryVecDeque<TopicsTabModel>,
-    pub is_loading: bool,
-    pub search_text: String,
 }
 
 #[derive(Debug)]
@@ -132,12 +130,7 @@ impl Component for TopicsPageModel {
         topics_tabs_actions.add_action(pin_tab_action);
         topics_tabs_actions.register_for_widget(&widgets.topics_tabs);
 
-        let model = TopicsPageModel {
-            current,
-            topics,
-            is_loading: false,
-            search_text: String::default(),
-        };
+        let model = TopicsPageModel { current, topics };
         ComponentParts { model, widgets }
     }
     fn post_view(&self, widgets: &mut Self::Widgets) {

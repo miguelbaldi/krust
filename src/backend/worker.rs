@@ -19,7 +19,7 @@ use super::{
     kafka::{CacheMessagesRequest, KafkaBackend, KafkaFetch},
     repository::{
         FetchMode, KrustConnection, KrustMessage, KrustTopic, KrustTopicCache, MessagesRepository,
-        MessagesSearchOrder,
+        MessagesSearchOrder, SearchScope,
     },
 };
 
@@ -39,9 +39,10 @@ pub struct MessagesRequest {
     pub connection: KrustConnection,
     pub topic: KrustTopic,
     pub page_size: u16,
-    pub page: usize,
+    pub page: isize,
     pub search_order: Option<MessagesSearchOrder>,
     pub search: Option<String>,
+    pub search_scope: SearchScope,
     pub fetch: KafkaFetch,
     pub max_messages: i64,
     pub cache: Option<KrustTopicCache>,
@@ -49,16 +50,14 @@ pub struct MessagesRequest {
 
 #[derive(Debug, Clone)]
 pub struct MessagesResponse {
-    pub task: Option<Task>,
     pub page_size: u16,
-    pub total: usize,
+    pub total: isize,
     pub messages: Vec<KrustMessage>,
     pub topic: Option<KrustTopic>,
-    pub search: Option<String>,
 }
 
 pub struct MessagesCleanupRequest {
-    pub connection_id: usize,
+    pub connection_id: isize,
     pub topic_name: String,
     pub refresh: bool,
 }
@@ -111,7 +110,7 @@ impl MessagesWorker {
             }
         }
     }
-    pub async fn count_messages(self, request: &MessagesTotalCounterRequest) -> Option<usize> {
+    pub async fn count_messages(self, request: &MessagesTotalCounterRequest) -> Option<isize> {
         let kafka = KafkaBackend::new(&request.connection);
         let mtopic = kafka
             .topic_message_count(&request.topic.name, Some(KafkaFetch::Oldest), None, None)
@@ -135,12 +134,10 @@ impl MessagesWorker {
                     TASK_MANAGER_BROKER.send(TaskManagerMsg::RemoveTask(task.unwrap()));
                     // The token was cancelled
                     Ok(MessagesResponse {
-                        task: req.task,
                         total: 0,
                         messages: Vec::new(),
                         topic: Some(req.topic),
-                        page_size: req.page_size,
-                        search: req.search})
+                        page_size: req.page_size})
                 }
                 messages = self.get_messages_by_mode(&req) => {
                     messages
@@ -222,7 +219,7 @@ impl MessagesWorker {
                     info!("cache refreshed");
                 }
                 mrepo
-                    .count_messages(request.search.clone())
+                    .count_messages(request.search.clone(), request.search_scope)
                     .unwrap_or_default()
             }
             None => {
@@ -243,7 +240,7 @@ impl MessagesWorker {
                     kafka.cache_messages(&cache_request).await.unwrap();
                 }
                 mrepo
-                    .count_messages(request.search.clone())
+                    .count_messages(request.search.clone(), request.search_scope)
                     .unwrap_or_default()
             }
         };
@@ -267,16 +264,15 @@ impl MessagesWorker {
                 request.page_size,
                 request.search_order.clone(),
                 request.search.clone(),
+                request.search_scope,
             )
             .unwrap();
         TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), 1.0));
         Ok(MessagesResponse {
-            task: Some(task),
             total,
             messages,
             topic: Some(topic),
             page_size: request.page_size,
-            search: request.search.clone(),
         })
     }
 
@@ -301,12 +297,10 @@ impl MessagesWorker {
             TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), 1.0));
         }
         Ok(MessagesResponse {
-            task: Some(task),
-            total: messages.len(),
+            total: messages.len().cast_signed(),
             messages,
             topic: Some(request.topic.clone()),
             page_size: request.page_size,
-            search: request.search.clone(),
         })
     }
 }

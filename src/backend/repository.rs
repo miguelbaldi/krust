@@ -21,6 +21,7 @@ use crate::config::{
     database_connection_with_name_and_path, destroy_database, destroy_database_with_name,
     ExternalError,
 };
+use crate::encryption::{hash_password, verify_password};
 
 use super::settings::Settings;
 
@@ -39,15 +40,15 @@ impl KrustConnectionSecurityType {
 
 #[derive(Debug, Clone, Default)]
 pub struct KrustConnection {
-    pub id: Option<usize>,
+    pub id: Option<isize>,
     pub name: String,
     pub brokers_list: String,
     pub security_type: KrustConnectionSecurityType,
     pub sasl_mechanism: Option<String>,
     pub sasl_username: Option<String>,
-    pub sasl_password: Option<String>,
+    pub sasl_password_encrypted: Option<String>,
     pub color: Option<String>,
-    pub timeout: Option<usize>,
+    pub timeout: Option<isize>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Eq)]
 pub struct Partition {
@@ -58,11 +59,11 @@ pub struct Partition {
 
 #[derive(Debug, Default, Clone, PartialEq, PartialOrd, Eq)]
 pub struct KrustTopic {
-    pub connection_id: Option<usize>,
+    pub connection_id: Option<isize>,
     pub name: String,
     pub cached: Option<KrustTopicCache>,
     pub partitions: Vec<Partition>,
-    pub total: Option<usize>,
+    pub total: Option<isize>,
     pub favourite: Option<bool>,
 }
 
@@ -105,7 +106,7 @@ impl FromStr for FetchMode {
 
 #[derive(Debug, Default, Clone, PartialEq, PartialOrd, Eq)]
 pub struct KrustTopicCache {
-    pub connection_id: usize,
+    pub connection_id: isize,
     pub topic_name: String,
     pub fetch_mode: FetchMode,
     pub fetch_value: Option<i64>,
@@ -121,8 +122,7 @@ impl Display for KrustTopic {
 
 #[derive(Debug, Clone, Default)]
 pub struct KrustMessage {
-    pub topic: String,
-    pub partition: i32,
+    pub partition: Option<i32>,
     pub offset: i64,
     pub key: Option<String>,
     pub value: String,
@@ -151,7 +151,7 @@ pub struct MessagesRepository {
     pub topic_name: String,
     pub path: PathBuf,
     pub database_name: String,
-    pub connection_id: usize,
+    pub connection_id: isize,
 }
 #[derive(Debug, Clone)]
 pub struct MessagesSearchOrder {
@@ -159,8 +159,38 @@ pub struct MessagesSearchOrder {
     pub order: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchScope {
+    #[default]
+    Value,
+    Headers,
+    ValueHeaders,
+}
+
+impl std::fmt::Display for SearchScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SearchScope::Value => write!(f, "Value"),
+            SearchScope::Headers => write!(f, "Headers"),
+            SearchScope::ValueHeaders => write!(f, "Value/Headers"),
+        }
+    }
+}
+
+impl SearchScope {
+    pub const VALUES: [Self; 3] = [Self::Value, Self::Headers, Self::ValueHeaders];
+
+    fn sql_where_clause(&self) -> &'static str {
+        match self {
+            SearchScope::Value => "value LIKE :search",
+            SearchScope::Headers => "headers LIKE :search",
+            SearchScope::ValueHeaders => "value LIKE :search OR headers LIKE :search",
+        }
+    }
+}
+
 impl MessagesRepository {
-    pub fn new(connection_id: usize, topic_name: &String) -> Self {
+    pub fn new(connection_id: isize, topic_name: &String) -> Self {
         let path = PathBuf::from(Settings::read().unwrap_or_default().cache_dir.as_str());
         let database_name = format!("topic_{}_{}", connection_id, topic_name);
         Self {
@@ -175,7 +205,7 @@ impl MessagesRepository {
             Regex::new(r"topic_(?P<connection_id>\d+)_(?P<topic_name>\S+)\.db").unwrap()
         });
         let caps = RE.captures(&filename).unwrap();
-        let connection_id = caps["connection_id"].parse::<usize>().unwrap();
+        let connection_id = caps["connection_id"].parse::<isize>().unwrap();
         let topic_name = &caps["topic_name"].to_string();
         let path = PathBuf::from(Settings::read().unwrap_or_default().cache_dir.as_str());
         let database_name = format!("topic_{}_{}", connection_id, topic_name);
@@ -243,11 +273,18 @@ impl MessagesRepository {
         }
     }
 
-    pub fn count_messages(&mut self, search: Option<String>) -> Result<usize, ExternalError> {
+    pub fn count_messages(
+        &mut self,
+        search: Option<String>,
+        scope: SearchScope,
+    ) -> Result<isize, ExternalError> {
         let conn = self.get_connection();
         let mut stmt_count = match search {
             Some(_) => {
-                conn.prepare_cached("SELECT COUNT(1) FROM kr_message WHERE value LIKE :search")?
+                conn.prepare_cached(format!(
+                    "SELECT COUNT(1) FROM kr_message WHERE {}",
+                    scope.sql_where_clause()
+                ).as_str())?
             }
             None => conn.prepare_cached("SELECT COUNT(1) FROM kr_message")?,
         };
@@ -295,19 +332,20 @@ impl MessagesRepository {
         }
         Ok(messages)
     }
-    fn get_pagination_from(&self, page: usize, page_size: u16) -> usize {
-        (page * page_size as usize) - page_size as usize
+    fn get_pagination_from(&self, page: isize, page_size: u16) -> isize {
+        (page * page_size as isize) - page_size as isize
     }
-    fn get_pagination_to(&self, page: usize, page_size: u16) -> usize {
-        self.get_pagination_from(page, page_size) + page_size as usize
+    fn get_pagination_to(&self, page: isize, page_size: u16) -> isize {
+        self.get_pagination_from(page, page_size) + page_size as isize
     }
     pub fn find_messages_paged(
         &mut self,
         task: Task,
-        page: usize,
+        page: isize,
         page_size: u16,
         order: Option<MessagesSearchOrder>,
         search: Option<String>,
+        scope: SearchScope,
     ) -> Result<Vec<KrustMessage>, ExternalError> {
         let conn = self.get_connection();
         let order = order
@@ -321,8 +359,9 @@ impl MessagesRepository {
                 "SELECT partition, offset, key, value, timestamp, headers FROM (
                     SELECT ROW_NUMBER () OVER (ORDER BY {}) rownum, partition, offset, key, value, timestamp, headers
                     FROM kr_message
-                    WHERE value LIKE :search)
-                WHERE rownum > {} AND rownum <= {}", order, from, to).as_str(),
+                    WHERE {})
+                WHERE rownum > {} AND rownum <= {}", order, scope.sql_where_clause(), from, to)
+                    .as_str(),
             )?,
             None => conn.prepare_cached(
                 format!(
@@ -337,7 +376,6 @@ impl MessagesRepository {
                 .map_err(|e| rusqlite::Error::InvalidColumnName(e.to_string()));
             headers
         };
-        let topic_name = self.topic_name.clone();
         let row_to_model = move |row: &Row<'_>| {
             Ok(KrustMessage {
                 partition: row.get(0)?,
@@ -346,7 +384,6 @@ impl MessagesRepository {
                 value: row.get(3)?,
                 timestamp: Some(row.get(4)?),
                 headers: string_to_headers(row.get(5)?)?,
-                topic: topic_name.clone(),
             })
         };
         let params_with_search =
@@ -451,6 +488,11 @@ impl Repository {
                     PRAGMA foreign_keys=on;
                     "#
                 ),
+                M::up(
+                    r#"
+                    ALTER TABLE kr_connection ADD COLUMN saslPasswordEncrypted TEXT;
+                    "#
+                )
             ])
         });
         let mut conn = database_connection()?;
@@ -462,9 +504,16 @@ impl Repository {
         match result {
             Ok(_) => {
                 info!("Migrations applied successfully");
+                // Migrate existing passwords to encrypted format on first run
+                if let Err(e) = self.migrate_passwords_to_encrypted() {
+                    error!("Failed to migrate passwords: {:?}", e);
+                }
                 Ok(())
             }
-            Err(_error) => self.recover_and_rebuild_database(&MIGRATIONS),
+            Err(error) => {
+                error!("Migrations error: {:?}", error);
+                self.recover_and_rebuild_database(&MIGRATIONS)
+            }
         }
     }
     fn recover_and_rebuild_database(
@@ -494,14 +543,17 @@ impl Repository {
         }
         Ok(())
     }
-    pub fn connection_by_id(&mut self, id: usize) -> Option<KrustConnection> {
+    pub fn connection_by_id(&mut self, id: isize) -> Option<KrustConnection> {
         let conn = database_connection_with_name(&self.database_name).ok()?;
         let mut stmt = conn.prepare_cached("
-            SELECT id, name, brokersList, securityType, saslMechanism, saslUsername, saslPassword, color, timeout
+            SELECT id, name, brokersList, securityType, saslMechanism, saslUsername, saslPasswordEncrypted, color, timeout
             FROM kr_connection WHERE id = ?")
         .expect("Should return prepared statement");
         let rows = stmt
             .query_row(params![id], |row| {
+                let sasl_password_encrypted = row.get::<usize, Option<String>>(6)?;
+                let sasl_password = sasl_password_encrypted;
+
                 Ok(KrustConnection {
                     id: row.get(0).unwrap_or(None),
                     name: row.get(1).unwrap_or_default(),
@@ -512,36 +564,34 @@ impl Repository {
                     .unwrap_or_default(),
                     sasl_mechanism: row.get(4).unwrap_or(None),
                     sasl_username: row.get(5).unwrap_or(None),
-                    sasl_password: row.get(6).unwrap_or(None),
+                    sasl_password_encrypted: sasl_password,
                     color: row.get(7).unwrap_or(None),
                     timeout: row.get(8).unwrap_or(None),
                 })
             })
             .map_err(ExternalError::DatabaseError);
-        match rows {
-            Ok(conn) => Some(conn),
-            Err(_) => None,
-        }
+        rows.ok()
     }
     pub fn list_all_connections(&mut self) -> Result<Vec<KrustConnection>, ExternalError> {
         let conn = database_connection_with_name(&self.database_name)?;
         let mut stmt = conn.prepare_cached(
             "
-        SELECT
-            id
-            , name
-            , brokersList
-            , securityType
-            , saslMechanism
-            , saslUsername
-            , saslPassword
-            , color
-            , timeout
-        FROM kr_connection
-        ORDER BY name",
+         SELECT
+             id
+             , name
+             , brokersList
+             , securityType
+             , saslMechanism
+             , saslUsername
+             , saslPasswordEncrypted
+             , color
+             , timeout
+         FROM kr_connection
+         ORDER BY name",
         )?;
         let rows = stmt
             .query_map([], |row| {
+                let sasl_password_encrypted = row.get::<usize, Option<String>>(6)?;
                 Ok(KrustConnection {
                     id: row.get(0)?,
                     name: row.get(1)?,
@@ -552,7 +602,7 @@ impl Repository {
                     .unwrap_or_default(),
                     sasl_mechanism: row.get(4)?,
                     sasl_username: row.get(5)?,
-                    sasl_password: row.get(6)?,
+                    sasl_password_encrypted,
                     color: row.get(7)?,
                     timeout: row.get(8)?,
                 })
@@ -575,14 +625,28 @@ impl Repository {
         let security = konn.security_type.clone();
         let sasl = konn.sasl_mechanism.clone();
         let sasl_username = konn.sasl_username.clone();
-        let sasl_password = konn.sasl_password.clone();
+        let sasl_password_encrypted = konn.sasl_password_encrypted.clone();
+
+        // Encrypt password before storage
+        let sasl_password_encrypted_hash = match sasl_password_encrypted {
+            Some(password) => {
+                let encrypted =
+                    hash_password(password.as_str()).map_err(ExternalError::PasswordError)?;
+                Some(encrypted)
+            }
+            None => None,
+        };
+
         let color = konn.color.clone();
         let timeout = konn.timeout;
         let conn = database_connection_with_name(&self.database_name)?;
+
+        // Update existing connection
         let mut stmt_by_id = conn
-            .prepare_cached("SELECT id, name, brokersList, securityType, saslMechanism, saslUsername, saslPassword, color, timeout from kr_connection where id = ?1")?;
+            .prepare_cached("SELECT id, name, brokersList, securityType, saslMechanism, saslUsername, saslPasswordEncrypted, color, timeout from kr_connection where id = ?1")?;
         let mut stmt_by_name = conn
-            .prepare_cached("SELECT id, name, brokersList, securityType, saslMechanism, saslUsername, saslPassword, color, timeout from kr_connection where name = ?1")?;
+            .prepare_cached("SELECT id, name, brokersList, securityType, saslMechanism, saslUsername, saslPasswordEncrypted, color, timeout from kr_connection where name = ?1")?;
+
         let row_to_model = move |row: &Row<'_>| {
             Ok(KrustConnection {
                 id: row.get(0)?,
@@ -594,7 +658,7 @@ impl Repository {
                 .unwrap_or_default(),
                 sasl_mechanism: row.get(4)?,
                 sasl_username: row.get(5)?,
-                sasl_password: row.get(6)?,
+                sasl_password_encrypted: row.get(6)?,
                 color: row.get(7)?,
                 timeout: row.get(8)?,
             })
@@ -612,16 +676,16 @@ impl Repository {
             Ok(konn_to_update) => {
                 let mut up_stmt = conn.prepare_cached(
                     "
-                    UPDATE kr_connection
-                    SET name = :name
-                    , brokersList = :brokers
-                    , securityType = :security
-                    , saslMechanism = :sasl
-                    , saslUsername = :sasl_u
-                    , saslPassword = :sasl_p
-                    , color = :color
-                    , timeout = :timeout
-                    WHERE id = :id",
+                     UPDATE kr_connection
+                     SET name = :name
+                     , brokersList = :brokers
+                     , securityType = :security
+                     , saslMechanism = :sasl
+                     , saslUsername = :sasl_u
+                     , saslPasswordEncrypted = :sasl_p
+                     , color = :color
+                     , timeout = :timeout
+                     WHERE id = :id",
                 )?;
                 up_stmt
                     .execute(named_params! {
@@ -631,7 +695,7 @@ impl Repository {
                         ":security": security.to_string(),
                         ":sasl": &sasl,
                         ":sasl_u": &sasl_username,
-                        ":sasl_p": &sasl_password,
+                        ":sasl_p": &sasl_password_encrypted_hash,
                         ":color": &color,
                         ":timeout": &timeout,
                     })
@@ -643,16 +707,16 @@ impl Repository {
                         security_type: security,
                         sasl_mechanism: sasl,
                         sasl_username,
-                        sasl_password,
+                        sasl_password_encrypted: sasl_password_encrypted_hash,
                         color,
                         timeout,
                     })
             }
             Err(_) => {
                 let mut ins_stmt = conn.prepare_cached("
-                    INSERT INTO kr_connection (id, name, brokersList, securityType, saslMechanism, saslUsername, saslPassword, color, timeout)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    RETURNING id")?;
+                     INSERT INTO kr_connection (id, name, brokersList, securityType, saslMechanism, saslUsername, saslPasswordEncrypted, color, timeout)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     RETURNING id")?;
                 ins_stmt
                     .query_row(
                         params![
@@ -662,7 +726,7 @@ impl Repository {
                             &konn.security_type.to_string(),
                             &konn.sasl_mechanism,
                             &konn.sasl_username,
-                            &konn.sasl_password,
+                            &sasl_password_encrypted_hash.clone(),
                             &konn.color,
                             &konn.timeout,
                         ],
@@ -674,7 +738,7 @@ impl Repository {
                                 security_type: security,
                                 sasl_mechanism: sasl,
                                 sasl_username,
-                                sasl_password,
+                                sasl_password_encrypted: sasl_password_encrypted_hash,
                                 color,
                                 timeout,
                             })
@@ -688,7 +752,7 @@ impl Repository {
 
     pub fn save_topic(
         &mut self,
-        conn_id: usize,
+        conn_id: isize,
         topic: &KrustTopic,
     ) -> Result<KrustTopic, ExternalError> {
         let name = topic.name.clone();
@@ -721,7 +785,7 @@ impl Repository {
 
     pub fn save_topic_cache(
         &mut self,
-        conn_id: usize,
+        conn_id: isize,
         topic_name: String,
         cache: &KrustTopicCache,
     ) -> Result<KrustTopicCache, ExternalError> {
@@ -786,7 +850,7 @@ impl Repository {
 
     pub fn delete_topic(
         &mut self,
-        conn_id: usize,
+        conn_id: isize,
         topic: &KrustTopic,
     ) -> Result<usize, ExternalError> {
         let name = topic.name.clone();
@@ -804,7 +868,7 @@ impl Repository {
 
     pub fn delete_topic_cache(
         &mut self,
-        conn_id: usize,
+        conn_id: isize,
         topic_name: String,
     ) -> Result<usize, ExternalError> {
         let conn = database_connection_with_name(&self.database_name)?;
@@ -819,7 +883,7 @@ impl Repository {
             .map_err(ExternalError::DatabaseError)
     }
 
-    pub fn delete_connection(&mut self, conn_id: usize) -> Result<usize, ExternalError> {
+    pub fn delete_connection(&mut self, conn_id: isize) -> Result<usize, ExternalError> {
         let conn = database_connection_with_name(&self.database_name)?;
         let mut stmt_by_id = conn.prepare_cached(
             "DELETE FROM kr_connection
@@ -832,7 +896,7 @@ impl Repository {
 
     pub fn find_topic_cache(
         &mut self,
-        conn_id: usize,
+        conn_id: isize,
         topic_name: &String,
     ) -> Option<KrustTopicCache> {
         let conn = database_connection_with_name(&self.database_name).ok()?;
@@ -866,7 +930,7 @@ impl Repository {
         .ok()
     }
 
-    pub fn find_topic(&mut self, conn_id: usize, topic_name: &String) -> Option<KrustTopic> {
+    pub fn find_topic(&mut self, conn_id: isize, topic_name: &String) -> Option<KrustTopic> {
         let cache = self.find_topic_cache(conn_id, topic_name);
         let conn = database_connection_with_name(&self.database_name).ok()?;
         let mut stmt = conn
@@ -889,7 +953,7 @@ impl Repository {
     }
     pub fn find_topics_by_connection(
         &mut self,
-        conn_id: usize,
+        conn_id: isize,
     ) -> Result<Vec<KrustTopic>, ExternalError> {
         let conn = database_connection_with_name(&self.database_name)?;
         let mut stmt = conn.prepare_cached(
@@ -931,5 +995,85 @@ impl Repository {
             topics.push(topic?);
         }
         Ok(topics)
+    }
+
+    pub fn migrate_passwords_to_encrypted(&mut self) -> Result<isize, ExternalError> {
+        info!("Starting password migration to encrypted format");
+        let conn = database_connection_with_name(&self.database_name)?;
+
+        // Get all connections that have plain text passwords
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, saslPassword FROM kr_connection
+             WHERE saslPasswordEncrypted IS NULL
+             AND saslPassword IS NOT NULL
+             AND saslPassword != ''
+             AND saslPassword != 'NULL'",
+        )?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<usize, Option<isize>>(0)?,
+                    row.get::<usize, Option<String>>(1)?,
+                ))
+            })
+            .map_err(ExternalError::DatabaseError)?;
+
+        let mut updated = 0;
+
+        for row_result in rows {
+            let (connection_id, plain_password) = row_result?;
+            if let (Some(id), Some(password)) = (connection_id, plain_password) {
+                info!("Encrypting password for connection id: {}", id);
+
+                // Encrypt the password
+                let encrypted = match hash_password(&password) {
+                    Ok(enc) => {
+                        let is_verified = verify_password(&password, &enc);
+                        match is_verified {
+                            Ok(true) => info!("Password encrypted and verified!"),
+                            Ok(false) => warn!("Password encrypted does not match!"),
+                            Err(e) => warn!(
+                                "Failed to verify encrypted password for connection {}: {:?}",
+                                id, e
+                            ),
+                        }
+                        enc
+                    }
+                    Err(e) => {
+                        warn!("Failed to encrypt password for connection {}: {:?}", id, e);
+                        continue;
+                    }
+                };
+
+                // Update the database with encrypted password
+                let mut update_stmt = conn.prepare_cached(
+                    "UPDATE kr_connection
+                     SET saslPasswordEncrypted = :encrypted, saslPassword = NULL
+                     WHERE id = :id",
+                )?;
+
+                match update_stmt.execute(named_params! {
+                    ":encrypted": &encrypted,
+                    ":id": &id,
+                }) {
+                    Ok(rows_affected) => {
+                        if rows_affected > 0 {
+                            info!("Successfully encrypted password for connection id: {}", id);
+                            updated += 1;
+                        }
+                    }
+                    Err(e) => {
+                        warn!("Failed to update connection {}: {:?}", id, e);
+                    }
+                }
+            }
+        }
+
+        info!(
+            "Password migration complete: {} connections updated",
+            updated
+        );
+        Ok(updated)
     }
 }

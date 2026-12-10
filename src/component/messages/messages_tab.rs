@@ -18,19 +18,17 @@ use relm4::{
     typed_view::column::TypedColumnView,
     *,
 };
-
 use relm4_components::simple_combo_box::{SimpleComboBox, SimpleComboBoxMsg};
 use tokio_util::sync::CancellationToken;
 use tracing::*;
-use uuid::Uuid;
 
 use crate::backend::kafka::KafkaBackend;
-use crate::backend::repository::{KrustTopicCache, MessagesSearchOrder};
+use crate::backend::repository::{KrustTopicCache, MessagesSearchOrder, SearchScope};
 use crate::backend::settings::Settings;
 use crate::backend::worker::MessagesTotalCounterRequest;
 use crate::component::settings_dialog::MessagesSortOrder;
+use crate::component::status_bar::StatusBarMode;
 use crate::component::task_manager::{Task, TaskManagerMsg, TaskVariant, TASK_MANAGER_BROKER};
-use crate::modals::utils::show_error_alert;
 use crate::{
     backend::{
         kafka::KafkaFetch,
@@ -48,7 +46,6 @@ use crate::{
     },
     Repository,
 };
-use crate::{AppMsg, TOASTER_BROKER};
 
 use super::message_viewer::{MessageViewerModel, MessageViewerMsg};
 use super::messages_cache_settings_dialog::{
@@ -57,7 +54,7 @@ use super::messages_cache_settings_dialog::{
 };
 use super::messages_send_dialog::MessagesSendDialogMsg;
 use super::{lists::MessageKeyColumn, messages_send_dialog::MessagesSendDialogModel};
-use copypasta::{ClipboardContext, ClipboardProvider};
+use copypasta::{ClipboardContext, ClipboardProvider, nop_clipboard};
 use humansize::{format_size, DECIMAL};
 
 // page actions
@@ -83,6 +80,8 @@ pub struct MessagesTabModel {
     page_size: u16,
     fetch_type_combo: Controller<SimpleComboBox<KafkaFetch>>,
     fetch_type: KafkaFetch,
+    search_scope_combo: Controller<SimpleComboBox<SearchScope>>,
+    search_scope: SearchScope,
     max_messages: f64,
     messages_menu_popover: gtk::PopoverMenu,
     add_messages: Controller<MessagesSendDialogModel>,
@@ -121,6 +120,7 @@ pub enum MessagesTabMsg {
     LiveSearchMessages(String),
     PageSizeChanged(usize),
     FetchTypeChanged(usize),
+    SearchScopeChanged(usize),
     ToggleMode(bool),
     DigitsOnly(f64),
     CopyMessages(Copy),
@@ -135,9 +135,9 @@ pub enum MessagesTabMsg {
 #[derive(Debug)]
 pub enum CommandMsg {
     Data(MessagesResponse),
-    CopyToClipboard(String, String),
-    RefreshTotalCounterResult(String, usize),
-    MessagesResendResult(String, Option<()>),
+    CopyToClipboard(String),
+    RefreshTotalCounterResult(isize),
+    MessagesResendResult(Option<()>),
 }
 
 pub const AVAILABLE_PAGE_SIZES: [u16; 7] = [1000, 2000, 5000, 7000, 10000, 20000, 50000];
@@ -275,6 +275,9 @@ impl FactoryComponent for MessagesTabModel {
                             connect_activate[sender] => move |_entry| {
                                 sender.input(MessagesTabMsg::SearchMessages);
                             },
+                        },
+                        self.search_scope_combo.widget() -> &gtk::ComboBoxText {
+                            set_margin_start: 5,
                         },
                         self.fetch_type_combo.widget() -> &gtk::ComboBoxText {
                             set_margin_start: 5,
@@ -457,6 +460,7 @@ impl FactoryComponent for MessagesTabModel {
 
     }
 
+
     fn init_model(open: Self::Init, _index: &DynamicIndex, sender: FactorySender<Self>) -> Self {
         // Initialize the messages ListView wrapper
         let mut messages_wrapper = TypedColumnView::<MessageListItem, gtk::MultiSelection>::new();
@@ -487,6 +491,12 @@ impl FactoryComponent for MessagesTabModel {
                 active_index: Some(fetch_type_default_idx),
             })
             .forward(sender.input_sender(), MessagesTabMsg::FetchTypeChanged);
+        let search_scope_combo = SimpleComboBox::builder()
+            .launch(SimpleComboBox {
+                variants: SearchScope::VALUES.to_vec(),
+                active_index: Some(0),
+            })
+            .forward(sender.input_sender(), MessagesTabMsg::SearchScopeChanged);
 
         let messages_popover_menu = gtk::PopoverMenu::builder().build();
         let mut messages_actions = RelmActionGroup::<MessagesListActionGroup>::new();
@@ -549,7 +559,12 @@ impl FactoryComponent for MessagesTabModel {
                     MessagesTabMsg::UpdateCacheSettings(cache)
                 }
             });
-        let clipboard = Box::new(ClipboardContext::new().unwrap());
+
+        #[cfg(target_os = "linux")]
+        let clipboard = create_wayland_clipboard();
+        #[cfg(not(target_os = "linux"))]
+        let clipboard = create_clipboard();
+
         let model = MessagesTabModel {
             token: CancellationToken::new(),
             mode: MessagesMode::Live,
@@ -561,6 +576,8 @@ impl FactoryComponent for MessagesTabModel {
             page_size: AVAILABLE_PAGE_SIZES[default_idx],
             fetch_type_combo,
             fetch_type: KafkaFetch::default(),
+            search_scope_combo,
+            search_scope: SearchScope::default(),
             max_messages: 1000.0,
             messages_menu_popover: messages_popover_menu,
             add_messages,
@@ -745,17 +762,32 @@ impl FactoryComponent for MessagesTabModel {
                 self.fetch_type = fetch_type;
                 self.fetch_type_combo.widget().queue_allocate();
             }
+            MessagesTabMsg::SearchScopeChanged(_idx) => {
+                let scope = match self.search_scope_combo.model().get_active_elem() {
+                    Some(s) => *s,
+                    None => SearchScope::default(),
+                };
+                self.search_scope = scope;
+                self.search_scope_combo.widget().queue_allocate();
+                match self.mode {
+                    MessagesMode::Live => {
+                        let term = widgets.messages_search_entry.text().to_string();
+                        sender.input(MessagesTabMsg::LiveSearchMessages(term));
+                    }
+                    MessagesMode::Cached { refresh: _ } => {
+                        sender.input(MessagesTabMsg::SearchMessages);
+                    }
+                }
+            }
             MessagesTabMsg::CopyMessages(copy) => {
                 info!("copy selected messages");
-                let topic = self.topic.clone().unwrap().name;
                 let mut selected_items = vec![];
                 for i in 0..self.messages_wrapper.selection_model.n_items() {
                     if self.messages_wrapper.selection_model.is_selected(i) {
                         let item = self.messages_wrapper.get_visible(i).unwrap();
                         selected_items.push(KrustMessage {
                             headers: item.borrow().headers.clone(),
-                            topic: topic.clone(),
-                            partition: item.borrow().partition,
+                            partition: Some(item.borrow().partition),
                             offset: item.borrow().offset,
                             key: Some(item.borrow().key.clone()),
                             value: item.borrow().value.clone(),
@@ -764,19 +796,21 @@ impl FactoryComponent for MessagesTabModel {
                     }
                 }
                 sender.spawn_oneshot_command(move || {
-                    let id = Uuid::new_v4();
-                    TOASTER_BROKER
-                        .send(AppMsg::ShowToast(id.to_string(), "Copying...".to_string()));
+                    STATUS_BROKER.send(StatusBarMsg::StartWithInfo {
+                        text: Some("Copying...".to_string()),
+                        mode: Some(StatusBarMode::Info),
+                    });
                     let data = match copy {
                         Copy::AllAsCsv => copy_all_as_csv(&selected_items),
                         Copy::KeyValue => copy_key_value(&selected_items),
                         Copy::Value => copy_value(&selected_items),
                         Copy::Key => copy_key(&selected_items),
                     };
+                    trace!("Copied::{}", data.clone().unwrap_or_default());
                     if let Ok(data) = data {
-                        CommandMsg::CopyToClipboard(id.to_string(), data)
+                        CommandMsg::CopyToClipboard(data)
                     } else {
-                        CommandMsg::CopyToClipboard(id.to_string(), String::default())
+                        CommandMsg::CopyToClipboard(String::default())
                     }
                 });
             }
@@ -789,8 +823,7 @@ impl FactoryComponent for MessagesTabModel {
                         let item = self.messages_wrapper.get_visible(i).unwrap();
                         selected_items.push(KrustMessage {
                             headers: item.borrow().headers.clone(),
-                            topic: topic.clone(),
-                            partition: item.borrow().partition,
+                            partition: Some(item.borrow().partition),
                             offset: item.borrow().offset,
                             key: match copy {
                                 Copy::KeyValue => Some(item.borrow().key.clone()),
@@ -803,17 +836,18 @@ impl FactoryComponent for MessagesTabModel {
                 }
                 selected_items.sort_by(|a, b| a.timestamp.partial_cmp(&b.timestamp).unwrap());
                 let connection = self.connection.clone().unwrap();
+                let task = Task::new(TaskVariant::SendMessages, Some(topic.clone()), None);
+                TASK_MANAGER_BROKER.send(TaskManagerMsg::AddTask(task.clone()));
                 sender.oneshot_command(async move {
-                    let id = Uuid::new_v4();
-                    TOASTER_BROKER.send(AppMsg::ShowToast(
-                        id.to_string(),
-                        "Resending...".to_string(),
-                    ));
+                    STATUS_BROKER.send(StatusBarMsg::StartWithInfo {
+                        text: Some("Resending...".to_string()),
+                        mode: Some(StatusBarMode::Info),
+                    });
                     debug!("sending messages::{:?}", &selected_items);
                     // Run async background task
                     let kafka = KafkaBackend::new(&connection);
-                    kafka.send_messages(&topic, &selected_items).await;
-                    CommandMsg::MessagesResendResult(id.to_string(), Some(()))
+                    kafka.send_messages(&topic, &selected_items, Some(task)).await;
+                    CommandMsg::MessagesResendResult(Some(()))
                 });
             }
             MessagesTabMsg::Open(connection, topic) => {
@@ -864,11 +898,28 @@ impl FactoryComponent for MessagesTabModel {
                     MessagesMode::Live => {
                         self.messages_wrapper.clear_filters();
                         let search_term = term.clone();
-                        self.messages_wrapper
-                            .add_filter(move |item| item.value.contains(search_term.as_str()));
+                        let scope = self.search_scope;
+                        self.messages_wrapper.add_filter(move |item| {
+                            if search_term.is_empty() {
+                                return true;
+                            }
+                            let headers_match = item.headers.iter().any(|h| {
+                                h.key.contains(search_term.as_str())
+                                    || h.value
+                                        .as_deref()
+                                        .is_some_and(|v| v.contains(search_term.as_str()))
+                            });
+                            match scope {
+                                SearchScope::Value => item.value.contains(search_term.as_str()),
+                                SearchScope::Headers => headers_match,
+                                SearchScope::ValueHeaders => {
+                                    item.value.contains(search_term.as_str()) || headers_match
+                                }
+                            }
+                        });
                         let total = widgets.messages_view.model().unwrap().n_items();
                         info!("Total messages::{}", total);
-                        fill_pagination(widgets, total as usize, 0);
+                        fill_pagination(widgets, total as isize, 0);
                     }
                     MessagesMode::Cached { refresh: _ } => (),
                 };
@@ -905,7 +956,7 @@ impl FactoryComponent for MessagesTabModel {
                     self.token = CancellationToken::new();
                 }
                 let page_size = self.page_size;
-                let page: usize = widgets
+                let page: isize = widgets
                     .pag_current_entry
                     .text()
                     .to_string()
@@ -914,6 +965,7 @@ impl FactoryComponent for MessagesTabModel {
                 let search_order = self.cache_search_order.clone();
                 let search = get_search_term(widgets);
                 let fetch = self.fetch_type.clone();
+                let search_scope = self.search_scope;
                 let max_messages: i64 = self.max_messages as i64;
                 widgets
                     .pag_current_entry
@@ -924,7 +976,10 @@ impl FactoryComponent for MessagesTabModel {
                     Some(task_name),
                     Some(self.token.clone()),
                 );
-                TOASTER_BROKER.send(AppMsg::ShowToast(task.id.clone(), "Working...".to_string()));
+                STATUS_BROKER.send(StatusBarMsg::StartWithInfo {
+                    text: Some("Working...".to_string()),
+                    mode: Some(StatusBarMode::Info),
+                });
                 TASK_MANAGER_BROKER.send(TaskManagerMsg::AddTask(task.clone()));
                 let cache = self.cache_settings.clone();
                 sender.oneshot_command(async move {
@@ -940,6 +995,7 @@ impl FactoryComponent for MessagesTabModel {
                             search_order,
                             page_size,
                             search,
+                            search_scope,
                             fetch,
                             max_messages,
                             cache,
@@ -1031,15 +1087,10 @@ impl FactoryComponent for MessagesTabModel {
             }
             MessagesTabMsg::RefreshTotalCounter => {
                 info!("refreshing total counter");
-                let task = Task::new(
-                    TaskVariant::FetchMessages,
-                    Some("refresh_total_counter".to_string()),
-                    None,
-                );
-                TOASTER_BROKER.send(AppMsg::ShowToast(
-                    task.id.clone(),
-                    "Counting messages...".to_string(),
-                ));
+                STATUS_BROKER.send(StatusBarMsg::StartWithInfo {
+                    text: Some("Counting messages...".to_string()),
+                    mode: Some(StatusBarMode::Info),
+                });
                 let conn = self.connection.clone().unwrap();
                 let topic = self.topic.clone().unwrap();
                 sender.oneshot_command(async move {
@@ -1053,7 +1104,7 @@ impl FactoryComponent for MessagesTabModel {
                         .await
                         .unwrap_or_default();
                     debug!("selected topic {} with {} messages", topic.name, &total,);
-                    CommandMsg::RefreshTotalCounterResult(task.id, total)
+                    CommandMsg::RefreshTotalCounterResult(total)
                 });
             }
             MessagesTabMsg::StopGetMessages => {
@@ -1062,6 +1113,7 @@ impl FactoryComponent for MessagesTabModel {
                 on_loading(widgets, true);
                 STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
                     text: Some("Operation cancelled!".to_string()),
+                    mode: Some(StatusBarMode::Warning),
                 });
             }
             MessagesTabMsg::UpdateMessages(response) => {
@@ -1128,9 +1180,9 @@ impl FactoryComponent for MessagesTabModel {
                     widgets.cache_timestamp.set_label("");
                     widgets.cache_timestamp.set_visible(false);
                 }
-                TOASTER_BROKER.send(AppMsg::HideToast(response.task.clone().unwrap().id.clone()));
                 STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
                     text: Some(format!("{} messages loaded!", self.messages_wrapper.len())),
+                    mode: Some(StatusBarMode::Info),
                 });
             }
             MessagesTabMsg::OpenMessage(message_idx) => {
@@ -1152,31 +1204,45 @@ impl FactoryComponent for MessagesTabModel {
         sender: FactorySender<Self>,
     ) {
         match message {
-            CommandMsg::MessagesResendResult(task_id, result) => {
-                if result.is_some() {
-                    info!("messages resent!");
+            CommandMsg::MessagesResendResult(result) => {
+                let (message, mode) = if result.is_some() {
+                    ("Messages resent!".to_string(), StatusBarMode::Info)
                 } else {
-                    let main_window = main_application().active_window().unwrap();
-                    show_error_alert(&main_window, "Unable to send messages".to_string());
-                }
-                TOASTER_BROKER.send(AppMsg::HideToast(task_id));
+                    // let main_window = main_application().active_window().unwrap();
+                    // show_error_alert(&main_window, "Unable to send messages".to_string());
+                    ("Unable to send messages".to_string(), StatusBarMode::Error)
+                };
+                STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                    text: Some(message),
+                    mode: Some(mode),
+                });
             }
             CommandMsg::Data(messages) => {
                 sender.input(MessagesTabMsg::UpdateMessages(Box::new(messages)))
             }
-            CommandMsg::CopyToClipboard(id, data) => {
+            CommandMsg::CopyToClipboard(data) => {
                 let data_size = format_size(data.len(), DECIMAL);
-                info!("setting text to clipboard: {}", data_size);
-                self.clipboard.set_contents(data).unwrap_or_else(|err| {
-                    warn!("Unable to store text in clipboard: {}", err);
+                info!("setting text to clipboard: {} / {}", data_size, data.clone());
+                let (message, mode) = match self.clipboard.set_contents(data) {
+                    Ok(_) => ("Copied!".to_string(), StatusBarMode::Info),
+                    Err(err) => {
+                        let error_message = format!("Unable to store text in clipboard: {}", err);
+                        (error_message, StatusBarMode::Error)
+                    }
+                };
+                STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                    text: Some(message),
+                    mode: Some(mode),
                 });
-                TOASTER_BROKER.send(AppMsg::HideToast(id));
             }
-            CommandMsg::RefreshTotalCounterResult(id, total) => {
+            CommandMsg::RefreshTotalCounterResult(total) => {
                 widgets
                     .total_counter_entry
                     .set_text(total.to_string().as_str());
-                TOASTER_BROKER.send(AppMsg::HideToast(id));
+                STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                    text: None,
+                    mode: None,
+                });
             }
         }
     }
@@ -1194,6 +1260,50 @@ impl MessagesTabModel {
         let mut repo = Repository::new();
         repo.find_topic_cache(connection_id, topic_name)
     }
+}
+
+pub(super) fn create_clipboard() -> Box<dyn ClipboardProvider> {
+    match ClipboardContext::new() {
+        Ok(clipboard) => {
+            debug!("Configured with normal clipboard");
+            Box::new(clipboard)
+        }
+        Err(_) => {
+            debug!("Could not create clipboard running with no operation clipboard");
+            Box::new(
+                nop_clipboard::NopClipboardContext::new()
+                    .expect("no operation clipboard can never fail"),
+            )
+        }
+    }
+}
+
+
+#[cfg(target_os = "linux")]
+pub(super) fn create_wayland_clipboard() -> Box<dyn ClipboardProvider> {
+    use gdk_wayland::prelude::*;
+    use gdk_wayland::ffi::gdk_wayland_display_get_wl_display;
+    use gdk_wayland::WaylandDisplay;
+    use copypasta::wayland_clipboard;
+    let display = gdk_wayland::gdk::Display::default().expect("No GDK display");
+    let wayland_display = display
+        .downcast_ref::<WaylandDisplay>();
+
+    let clipboard: Box<dyn ClipboardProvider> = if let Some(wl_display) = wayland_display {
+        info!("Wayland clipboard!");
+        // Note: `as_ptr()` on WaylandDisplay already returns *mut GdkWaylandDisplay,
+        // so no type annotation is needed:
+        let ptr = wl_display.as_ptr();
+        let wl_display = unsafe {
+            gdk_wayland_display_get_wl_display(
+                ptr
+            )
+        };
+        unsafe { Box::new(wayland_clipboard::create_clipboards_from_external(wl_display).1) }
+    } else {
+        create_clipboard()
+    };
+    clipboard
 }
 
 fn get_search_term(widgets: &mut MessagesTabModelWidgets) -> Option<String> {
@@ -1215,19 +1325,19 @@ fn on_loading(widgets: &mut MessagesTabModelWidgets, enabled: bool) {
     widgets.max_messages.set_sensitive(enabled);
 }
 
-fn fill_pagination(widgets: &mut MessagesTabModelWidgets, total: usize, page_size: u16) {
-    let current_page: usize = widgets
+fn fill_pagination(widgets: &mut MessagesTabModelWidgets, total: isize, page_size: u16) {
+    let current_page: isize = widgets
         .pag_current_entry
         .text()
         .to_string()
-        .parse::<usize>()
+        .parse::<isize>()
         .unwrap_or_default();
 
     widgets.pag_total_entry.set_text(total.to_string().as_str());
     widgets
         .pag_current_entry
         .set_text(current_page.to_string().as_str());
-    let pages = ((total as f64) / (page_size as f64)).ceil() as usize;
+    let pages = ((total as f64) / (page_size as f64)).ceil() as isize;
     widgets.pag_last_entry.set_text(pages.to_string().as_str());
 
     info!(
@@ -1264,7 +1374,7 @@ fn copy_all_as_csv(
         .from_writer(vec![]);
     let _ = wtr.write_record(["PARTITION", "OFFSET", "KEY", "VALUE", "TIMESTAMP"]);
     for item in selected_items {
-        let partition = item.partition;
+        let partition = item.partition.map(|p| p.to_string()).unwrap_or_default();
         let offset = item.offset;
         let key = item.key.clone();
         let value = item.value.clone();
@@ -1280,7 +1390,7 @@ fn copy_all_as_csv(
             .format(&timestamp_format)
             .to_string();
         let record = StringRecord::from(vec![
-            partition.to_string(),
+            partition,
             offset.to_string(),
             key.unwrap_or_default(),
             clean_value,

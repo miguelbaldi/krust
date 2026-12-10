@@ -4,7 +4,7 @@
 
 services:
   krust-deb-build:
-    image: ubuntu:25.04
+    image: ubuntu:26.10
     volumes:
       - .:/mnt:z
     command: bash -c "cd /mnt && ./build-scripts/linux-deb-prepare-and-build.sh"

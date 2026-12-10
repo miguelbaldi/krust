@@ -13,14 +13,20 @@ curl --connect-timeout 60 -m 60 -L -o /tmp/cyrus-sasl-2.pkg.tar.zst https://repo
 curl --connect-timeout 60 -m 60 -L -o /tmp/libxml2.pkg.tar.zst https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-libxml2-2.14.6-1-any.pkg.tar.zst
 # https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-libepoxy-1.5.10-7-any.pkg.tar.zst
 curl --connect-timeout 60 -m 60 -L -o /tmp/libepoxy.pkg.tar.zst https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-libepoxy-1.5.10-7-any.pkg.tar.zst
+curl --connect-timeout 60 -m 60 -L -o /tmp/libiconv.pkg.tar.zst https://mirror.msys2.org/mingw/mingw64/mingw-w64-x86_64-libiconv-1.19.1-1-any.pkg.tar.zst
 cd /tmp
 tar --use-compress-program=unzstd -xvf gtksourceview-5.pkg.tar.zst
 tar --use-compress-program=unzstd -xvf cyrus-sasl-2.pkg.tar.zst
 tar --use-compress-program=unzstd -xvf libxml2.pkg.tar.zst
 tar --use-compress-program=unzstd -xvf libepoxy.pkg.tar.zst
+tar --use-compress-program=unzstd -xvf libiconv.pkg.tar.zst
 
 # hotfix libepoxy (Windows 11 Access Memory Violation - segmentation fault)
 cp -fvr /tmp/mingw64/bin/libepoxy-0.dll /usr/x86_64-w64-mingw32/sys-root/mingw/bin/libepoxy-0.dll
+
+# libiconv-2
+cp -fvr /tmp/mingw64/bin/libcharset-1.dll /usr/x86_64-w64-mingw32/sys-root/mingw/bin/libcharset-1.dll
+cp -fvr /tmp/mingw64/bin/libiconv-2.dll /usr/x86_64-w64-mingw32/sys-root/mingw/bin/libiconv-2.dll
 
 # libsasl-2
 cp -fvr /tmp/mingw64/sbin/saslpasswd2.exe /usr/x86_64-w64-mingw32/sys-root/mingw/sbin/saslpasswd2.exe

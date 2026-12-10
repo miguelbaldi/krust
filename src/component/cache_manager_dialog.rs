@@ -34,7 +34,7 @@ use crate::{
 pub struct TopicListItem {
     topic_name: String,
     connection_name: String,
-    connection_id: usize,
+    connection_id: isize,
     cache_folder_size: usize,
     topic_size: usize,
     sender: ComponentSender<CacheManagerDialogModel>,
@@ -45,7 +45,7 @@ impl TopicListItem {
     fn new(
         topic_name: String,
         conn_name: String,
-        conn_id: usize,
+        conn_id: isize,
         cache_folder_size: usize,
         topic_size: usize,
         sender: ComponentSender<CacheManagerDialogModel>,
@@ -71,14 +71,15 @@ impl Ord for TopicListItem {
             Some(Ordering::Equal) => {
                 match PartialOrd::partial_cmp(&self.topic_name, &other.topic_name) {
                     Some(Ordering::Equal) => {
-                        PartialOrd::partial_cmp(&self.connection_id, &other.connection_id).unwrap()
+                        PartialOrd::partial_cmp(&self.connection_id, &other.connection_id)
+                            .expect("Failed to compare connection_id")
                     }
-                    cmp => cmp.unwrap(),
+                    cmp => cmp.expect("Failed to compare topic_name"),
                 }
             }
             Some(Ordering::Less) => Ordering::Greater,
             Some(Ordering::Greater) => Ordering::Less,
-            cmp => cmp.unwrap(),
+            cmp => cmp.expect("Failed to compare topic_size"),
         }
     }
 }
@@ -266,7 +267,7 @@ pub struct CacheManagerDialogModel {
 pub enum CacheManagerDialogMsg {
     Show,
     DeleteTopicCache {
-        connection_id: usize,
+        connection_id: isize,
         topic_name: String,
     },
     Refresh,
@@ -406,7 +407,9 @@ impl Component for CacheManagerDialogModel {
     ) {
         match message {
             CacheManagerDialogMsg::Show => {
-                let parent = &relm4::main_application().active_window().unwrap();
+                let parent = &relm4::main_application()
+                    .active_window()
+                    .expect("No active window found");
                 sender.input(CacheManagerDialogMsg::Refresh);
                 root.queue_allocate();
                 root.present(Some(parent));
@@ -418,24 +421,31 @@ impl Component for CacheManagerDialogModel {
                 self.cache_dir.clone_from(&settings.cache_dir);
                 self.load_disk_usage_info(settings, widgets, &mut disks);
                 let cache_dir_path = Path::new(&self.cache_dir);
-                let cache_dir_size = get_size(cache_dir_path).unwrap_or(0) as usize;
+                let cache_dir_size =
+                    get_size(cache_dir_path).expect("Failed to get cache directory size") as usize;
                 match fs::read_dir(cache_dir_path) {
                     Ok(paths) => {
                         for path in paths {
-                            let file = path.unwrap();
+                            let file = path.expect("Failed to read directory entry");
                             let file_name = file.file_name();
-                            let cache_size = get_size(file.path()).unwrap_or(0) as usize;
-                            let cache_size_formatted =
-                                format_size(get_size(file.path()).unwrap_or(0), DECIMAL);
+                            let cache_size =
+                                get_size(file.path()).expect("Failed to get file size") as usize;
+                            let cache_size_formatted = format_size(
+                                get_size(file.path()).expect("Failed to get file size"),
+                                DECIMAL,
+                            );
                             let repo = MessagesRepository::from_filename(
-                                file_name.to_str().unwrap_or_default().to_string(),
+                                file_name
+                                    .to_str()
+                                    .expect("Failed to get file name")
+                                    .to_string(),
                             );
                             let conn = Repository::new().connection_by_id(repo.connection_id);
                             if let Some(conn) = conn {
                                 let item = TopicListItem::new(
                                     repo.topic_name,
                                     conn.name,
-                                    conn.id.unwrap_or_default(),
+                                    conn.id.expect("Failed to get connection ID"),
                                     cache_dir_size,
                                     cache_size,
                                     sender.clone(),
@@ -443,7 +453,7 @@ impl Component for CacheManagerDialogModel {
                                 self.topics_wrapper.append(item);
                                 info!(
                                     "Name: {} - {}",
-                                    file_name.to_str().unwrap_or_default(),
+                                    file_name.to_str().expect("Failed to get file name"),
                                     cache_size_formatted,
                                 );
                             }
@@ -504,7 +514,10 @@ impl CacheManagerDialogModel {
                 format_size(current_disk.total_space(), DECIMAL),
                 percentage,
             );
-            let disk_name = current_disk.mount_point().to_str().unwrap_or("");
+            let disk_name = current_disk
+                .mount_point()
+                .to_str()
+                .expect("Failed to get disk name");
             widgets
                 .total_space_label
                 .set_label(format!("Disk [{}]", disk_name).as_str());
@@ -521,7 +534,8 @@ impl CacheManagerDialogModel {
             //widgets.total_space_bar.set_value(0.91);
             widgets.total_space_bar_text.set_label(text.as_str());
 
-            let cache_dir_size = get_size(settings.cache_dir.clone()).unwrap_or(0);
+            let cache_dir_size =
+                get_size(settings.cache_dir.clone()).expect("Failed to get cache directory size");
             let fraction = cache_dir_size as f64 / used_space as f64;
             let percentage = format!("{:.1}%", 100.0 * fraction);
             let text = format!(
@@ -531,7 +545,11 @@ impl CacheManagerDialogModel {
                 percentage,
             );
             widgets.cache_space_label.set_label(
-                format!("Cache folder [{}]", cache_dir_path.to_str().unwrap_or("")).as_str(),
+                format!(
+                    "Cache folder [{}]",
+                    cache_dir_path.to_str().expect("Failed to get cache path")
+                )
+                .as_str(),
             );
             widgets
                 .cache_space_bar

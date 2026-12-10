@@ -11,7 +11,6 @@ use gtk::gio::ApplicationFlags;
 use gtk::prelude::ApplicationExt;
 use krust::Settings;
 use krust::APP_RESOURCE_PATH;
-use krust::TOASTER_BROKER;
 use relm4::RELM_BLOCKING_THREADS;
 use relm4::RELM_THREADS;
 use tracing::*;
@@ -31,17 +30,21 @@ relm4::new_action_group!(AppActionGroup, "app");
 relm4::new_stateless_action!(QuitAction, AppActionGroup, "quit");
 
 fn initialize_resources() {
-    gio::resources_register_include!("resources.gresource").unwrap();
-    gio::resources_register_include!("icons.gresource").unwrap();
-    let display = gdk::Display::default().unwrap();
+    gio::resources_register_include!("resources.gresource").expect("Failed to register resources");
+    gio::resources_register_include!("icons.gresource").expect("Failed to register icons");
+    let display = gdk::Display::default().expect("No display found");
     let theme = gtk::IconTheme::for_display(&display);
     theme.add_resource_path("/org/miguelbaldi/krust/icons/");
 }
 
 fn main() -> Result<(), ()> {
     let threads_number = Settings::read().unwrap_or_default().threads_number as usize;
-    RELM_THREADS.set(threads_number).unwrap();
-    RELM_BLOCKING_THREADS.set(threads_number).unwrap();
+    RELM_THREADS
+        .set(threads_number)
+        .expect("Failed to set RELM_THREADS");
+    RELM_BLOCKING_THREADS
+        .set(threads_number)
+        .expect("Failed to set RELM_BLOCKING_THREADS");
     let filter = filter::Targets::new()
         // Enable the `INFO` level for anything in `my_crate`
         .with_target("relm4", Level::WARN)
@@ -107,7 +110,7 @@ fn main() -> Result<(), ()> {
 
     setup_shortcuts(&app);
 
-    let app = RelmApp::from_app(app).with_broker(&TOASTER_BROKER);
+    let app = RelmApp::from_app(app); //.with_broker(&TOASTER_BROKER);
     relm4::set_global_css(include_str!("styles.less"));
     info!("running application");
     app.visible_on_activate(false).run::<AppModel>(());

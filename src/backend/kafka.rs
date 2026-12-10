@@ -11,15 +11,15 @@ use rdkafka::consumer::{Consumer, ConsumerContext};
 use rdkafka::error::{KafkaError, KafkaResult};
 use rdkafka::message::{Header, Headers, OwnedHeaders};
 
-use rdkafka::producer::{FutureProducer, FutureRecord};
+use rdkafka::producer::{BaseRecord, DeliveryResult, PARTITION_UA, Partitioner, Producer, ProducerContext, ThreadedProducer};
 use rdkafka::topic_partition_list::TopicPartitionList;
 use rdkafka::{Message, Offset};
+use rand::Rng;
 use tokio::select;
 use tokio::sync::mpsc::{self, Receiver, Sender};
 
-use std::borrow::Borrow;
 use std::collections::HashMap;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::AtomicIsize;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -55,6 +55,109 @@ impl ConsumerContext for CustomContext {
 type LoggingConsumer = BaseConsumer<CustomContext>;
 
 // rdkafka: end
+
+// Kafka-standard murmur2 hash — the same algorithm as Kafka-Java's
+// DefaultPartitioner and librdkafka's murmur2_random: seed 0x9747b28c,
+// little-endian 4-byte chunks, Java-style tail handling. Returns the raw
+// u32; apply the positivity mask ((hash & 0x7fffffff) % partition_cnt)
+// for partition selection.
+fn murmur2(data: &[u8]) -> u32 {
+    const SEED: u32 = 0x9747_b28c;
+    const M: u32 = 0x5bd1_e995;
+    const R: u32 = 24;
+    let len = data.len();
+    let mut h = SEED ^ (len as u32);
+
+    let nblocks = len / 4;
+    for block in 0..nblocks {
+        let i = block * 4;
+        let mut k = (data[i] as u32)
+            | ((data[i + 1] as u32) << 8)
+            | ((data[i + 2] as u32) << 16)
+            | ((data[i + 3] as u32) << 24);
+        k = k.wrapping_mul(M);
+        k ^= k >> R;
+        k = k.wrapping_mul(M);
+        h = h.wrapping_mul(M);
+        h ^= k;
+    }
+
+    let tail = nblocks * 4;
+    let remainder = len & 3;
+    if remainder >= 3 {
+        h ^= (data[tail + 2] as u32) << 16;
+    }
+    if remainder >= 2 {
+        h ^= (data[tail + 1] as u32) << 8;
+    }
+    if remainder >= 1 {
+        h ^= data[tail] as u32;
+        h = h.wrapping_mul(M);
+    }
+
+    h ^= h >> 13;
+    h = h.wrapping_mul(M);
+    h ^= h >> 15;
+    h
+}
+
+/// Partitioner for "By key" sends: Kafka-standard murmur2 hash of the
+/// message key; messages without a key get a random partition. Called on
+/// librdkafka's internal thread — must not block.
+struct KeyPartitioner;
+
+impl Partitioner for KeyPartitioner {
+    fn partition(
+        &self,
+        _topic_name: &str,
+        key: Option<&[u8]>,
+        partition_cnt: i32,
+        is_partition_available: impl Fn(i32) -> bool,
+    ) -> i32 {
+        if partition_cnt <= 0 {
+            return PARTITION_UA;
+        }
+        let cnt = partition_cnt as usize;
+        let start = match key {
+            Some(k) if !k.is_empty() => {
+                ((murmur2(k) & 0x7fff_ffff) % partition_cnt as u32) as usize
+            }
+            _ => rand::thread_rng().gen_range(0..cnt),
+        };
+        // Bounded scan for the first partition with an active leader,
+        // starting at `start`.
+        for offset in 0..cnt {
+            let idx = (start + offset) % cnt;
+            if is_partition_available(idx as i32) {
+                return idx as i32;
+            }
+        }
+        PARTITION_UA
+    }
+}
+
+/// Producer context registering [`KeyPartitioner`]. Delivery failures are
+/// logged here; `send_messages` waits for delivery via `flush` before the
+/// producer is dropped.
+struct SendContext {
+    partitioner: KeyPartitioner,
+}
+
+impl ClientContext for SendContext {}
+
+impl ProducerContext<KeyPartitioner> for SendContext {
+    type DeliveryOpaque = ();
+
+    fn delivery(&self, delivery_result: &DeliveryResult<'_>, _opaque: ()) {
+        if let Err((error, _)) = delivery_result {
+            warn!("Message delivery failed: {}", error);
+        }
+    }
+
+    fn get_custom_partitioner(&self) -> Option<&KeyPartitioner> {
+        Some(&self.partitioner)
+    }
+}
 
 #[derive(Debug, Clone, Default, strum::EnumString, strum::Display)]
 pub enum KafkaFetch {
@@ -130,7 +233,10 @@ impl KafkaBackend {
                     )
                     .set(
                         "sasl.password",
-                        self.config.sasl_password.clone().unwrap_or_default(),
+                        self.config
+                            .sasl_password_encrypted
+                            .clone()
+                            .unwrap_or_default(),
                     )
                     //.set("sasl.jaas.config", self.config.jaas_config.clone().unwrap_or_default())
                     .set_log_level(RDKafkaLogLevel::Debug)
@@ -149,8 +255,9 @@ impl KafkaBackend {
         }
         .to_owned()
     }
-    fn producer(&self) -> Result<FutureProducer, KafkaError> {
-        self.create_config().create()
+    fn producer(&self) -> Result<ThreadedProducer<SendContext, KeyPartitioner>, KafkaError> {
+        let context = SendContext { partitioner: KeyPartitioner };
+        self.create_config().create_with_context(context)
     }
     fn consumer<C, T>(&self, context: C) -> KafkaResult<T>
     where
@@ -255,44 +362,55 @@ impl KafkaBackend {
         }
         partitions
     }
-    pub async fn send_messages(&self, topic: &String, messages: &[KrustMessage]) {
+    pub async fn send_messages(
+        &self,
+        topic: &String,
+        messages: &[KrustMessage],
+        task: Option<Task>,
+    ) {
         info!("[send_messages] creating producer for topic {}", topic);
-        let producer: FutureProducer = self.producer().expect("Producer creation failed");
-        let producer = producer.borrow();
+        let producer = self.producer().expect("Producer creation failed");
 
         debug!("[send_messages] producer created");
-        let messages_futures = messages
-            .iter()
-            .map(|message| async move {
-                // The send operation on the topic returns a future, which will be
-                // completed once the result or failure from Kafka is received.
-                let mut kheaders = OwnedHeaders::new();
-                for h in message.headers.clone().iter() {
-                    let value = h.value.as_ref();
-                    let key = h.key.as_str();
-                    let header = Header { key, value };
-                    kheaders = kheaders.insert(header);
-                }
-                let delivery_status = producer
-                    .send(
-                        FutureRecord::to(topic)
-                            .partition(message.partition)
-                            .payload(&message.value)
-                            .key(&message.key.clone().unwrap_or_default())
-                            .headers(kheaders),
-                        Duration::from_secs(0),
-                    )
-                    .await;
-
-                // This will be executed when the result is received.
-                trace!("Delivery status for message {:?} received", message);
-                delivery_status
-            })
-            .collect::<Vec<_>>();
-        // This loop will wait until all delivery statuses have been received.
-        for future in messages_futures {
-            let result = future.await;
-            trace!("Message sent, future completed. Result: {}", result.is_ok());
+        let total = messages.len();
+        for (idx, message) in messages.iter().enumerate() {
+            let mut kheaders = OwnedHeaders::new();
+            for h in message.headers.clone().iter() {
+                let value = h.value.as_ref();
+                let key = h.key.as_str();
+                let header = Header { key, value };
+                kheaders = kheaders.insert(header);
+            }
+            let key = message.key.clone().unwrap_or_default();
+            let mut record = BaseRecord::to(topic)
+                .payload(&message.value)
+                .key(&key)
+                .headers(kheaders);
+            // Without an explicit partition, librdkafka runs the custom
+            // KeyPartitioner ("By key" mode).
+            if let Some(partition) = message.partition {
+                record = record.partition(partition);
+            }
+            if let Err((error, _)) = producer.send(record) {
+                warn!("[send_messages] failed to enqueue message: {}", error);
+            }
+            trace!("Message sent, index {}", idx);
+            if let Some(task) = &task {
+                let progress_step = ((idx + 1) as f64 * 1.0) / (total as f64 * 1.0);
+                TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), progress_step));
+            }
+        }
+        if total > 0 {
+            // Wait for enqueued messages to be delivered before the producer is
+            // dropped (delivery failures are logged by SendContext::delivery).
+            if let Err(error) = producer.flush(Duration::from_secs(30)) {
+                warn!("[send_messages] waiting for delivery timed out: {}", error);
+            }
+        }
+        if total == 0 {
+            if let Some(task) = &task {
+                TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), 1.0));
+            }
         }
     }
 
@@ -558,10 +676,10 @@ impl KafkaBackend {
         consumer
             .assign(&partitions)
             .expect("Can't subscribe to partition list");
-        let counter: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
-        let (tx, rx) = mpsc::channel::<KrustMessage>(32);
+        let counter: Arc<AtomicIsize> = Arc::new(AtomicIsize::new(0));
+        let (tx, rx) = mpsc::channel::<KrustMessage>(100);
         let writer_id = "worker-0".to_string();
-        let writer_counter = Arc::new(AtomicUsize::new(0));
+        let writer_counter = Arc::new(AtomicIsize::new(0));
         let writer_task = task.clone();
         let writer_repo = mrepo.clone();
         let writer_token = writer_task.token.clone().unwrap();
@@ -651,9 +769,9 @@ impl KafkaBackend {
         worker_id: String,
         mut rx: Receiver<KrustMessage>,
         task: Task,
-        counter: Arc<AtomicUsize>,
+        counter: Arc<AtomicIsize>,
         repo: MessagesRepository,
-        total: usize,
+        total: isize,
         part_last_offset_map: Arc<HashMap<i32, i64>>,
     ) {
         info!("Starting writer-{} total[{}]", worker_id, total);
@@ -685,7 +803,7 @@ impl KafkaBackend {
             let progress_step = ((current_count as f64) * 1.0) / ((total as f64) * 1.0);
             TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), progress_step));
             let current_offset = message.offset;
-            let current_partition = message.partition;
+            let current_partition = message.partition.unwrap_or_default();
             let max_offset = *part_last_offset_map
                 .get(&current_partition)
                 .expect("should have partition last offset");
@@ -706,13 +824,13 @@ impl KafkaBackend {
         timeout: Arc<Duration>,
         tx: Sender<KrustMessage>,
         consumer: Arc<BaseConsumer<CustomContext>>,
-        mcounter: Arc<AtomicUsize>,
-        total: usize,
+        mcounter: Arc<AtomicIsize>,
+        total: isize,
         part_last_offset_map: Arc<HashMap<i32, i64>>,
     ) {
         let timeout = timeout.mul_f32(3.0);
         info!("Starting consumer-{}::timeout::{:?}", worker_id, timeout);
-        let local_counter: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+        let local_counter: Arc<AtomicIsize> = Arc::new(AtomicIsize::new(0));
         loop {
             match consumer.poll(timeout) {
                 None => {
@@ -765,8 +883,7 @@ impl KafkaBackend {
                                 vec![]
                             };
                             let message = KrustMessage {
-                                topic: m.topic().to_string(),
-                                partition: m.partition(),
+                                partition: Some(m.partition()),
                                 offset: m.offset(),
                                 key: Some(key.to_string()),
                                 timestamp: m.timestamp().to_millis(),
@@ -866,7 +983,7 @@ impl KafkaBackend {
             .assign(&partition_list)
             .expect("Can't subscribe to partition list");
 
-        let mut messages: Vec<KrustMessage> = Vec::with_capacity(total);
+        let mut messages: Vec<KrustMessage> = Vec::with_capacity(total.cast_unsigned());
         while counter < total {
             match consumer.poll(Duration::from_secs(5)) {
                 None => warn!("Kafka timeout"),
@@ -912,8 +1029,7 @@ impl KafkaBackend {
                                 vec![]
                             };
                             let message = KrustMessage {
-                                topic: m.topic().to_string(),
-                                partition: m.partition(),
+                                partition: Some(m.partition()),
                                 offset: m.offset(),
                                 key: Some(key.to_string()),
                                 timestamp: m.timestamp().to_millis(),
@@ -937,5 +1053,62 @@ impl KafkaBackend {
             topic, duration
         );
         Ok(messages)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{murmur2, KeyPartitioner};
+    use rdkafka::producer::{Partitioner, PARTITION_UA};
+
+    #[test]
+    fn murmur2_matches_kafka_test_vectors() {
+        // Published Kafka murmur2 vectors (apache/kafka UtilsTest), signed i32.
+        let cases: [(&[u8], i32); 6] = [
+            (b"21", -973_932_308),
+            (b"foobar", -790_332_482),
+            (b"a-little-bit-long-string", -985_981_536),
+            (b"a-little-bit-longer-string", -1_486_304_829),
+            (b"lkjh234lh9fiuh90y23oiuhsafujhadof229phr9h19h89h8", -58_897_971),
+            (b"abc", 479_470_107),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                murmur2(input) as i32,
+                expected,
+                "murmur2({:?}) diverged from the Kafka vector",
+                input
+            );
+        }
+    }
+
+    #[test]
+    fn partition_math_is_kafka_standard() {
+        let key = b"2:01928aaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        assert_eq!(murmur2(key), 989_609_914);
+        assert_eq!(((murmur2(key) & 0x7fff_ffff) % 64) as i32, 58);
+        assert_eq!(((murmur2(key) & 0x7fff_ffff) % 8) as i32, 2);
+    }
+
+    #[test]
+    fn key_partitioner_is_deterministic_for_keys() {
+        let partitioner = KeyPartitioner;
+        let first = partitioner.partition("topic", Some(b"mykey"), 4, |_| true);
+        let second = partitioner.partition("topic", Some(b"mykey"), 4, |_| true);
+        assert_eq!(first, second);
+        assert_eq!(first as usize, ((murmur2(b"mykey") & 0x7fff_ffff) % 4) as usize);
+    }
+
+    #[test]
+    fn key_partitioner_falls_back_to_random_and_handles_unavailable() {
+        let partitioner = KeyPartitioner;
+        // No key (None or empty) → random among available; here only 2 is.
+        for _ in 0..100 {
+            assert_eq!(partitioner.partition("topic", None, 4, |i| i == 2), 2);
+            assert_eq!(partitioner.partition("topic", Some(b""), 4, |i| i == 2), 2);
+        }
+        // No available partition, or no partitions → PARTITION_UA.
+        assert_eq!(partitioner.partition("topic", Some(b"k"), 4, |_| false), PARTITION_UA);
+        assert_eq!(partitioner.partition("topic", None, 0, |_| false), PARTITION_UA);
     }
 }

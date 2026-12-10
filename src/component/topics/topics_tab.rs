@@ -8,6 +8,7 @@ use crate::backend::repository::KrustTopicCache;
 use crate::component::messages::messages_cache_settings_dialog::{
     MessagesCacheSettingsDialogModel, MessagesCacheSettingsDialogMsg,
 };
+use crate::component::status_bar::StatusBarMode;
 use crate::modals::utils::build_confirmation_alert;
 use crate::{
     backend::{
@@ -17,9 +18,9 @@ use crate::{
     component::status_bar::{StatusBarMsg, STATUS_BROKER},
     config::ExternalError,
     modals::utils::show_error_alert,
-    Repository, TOASTER_BROKER,
+    Repository,
 };
-use crate::{AppMsg, Settings};
+use crate::Settings;
 use adw::{prelude::*, AlertDialog};
 use chrono::{TimeZone, Utc};
 use chrono_tz::America;
@@ -30,7 +31,6 @@ use relm4::{
     *,
 };
 use tracing::{debug, error, info};
-use uuid::Uuid;
 
 use super::create_dialog::{CreateTopicDialogModel, CreateTopicDialogMsg, CreateTopicDialogOutput};
 
@@ -75,13 +75,14 @@ impl Ord for TopicListItem {
         match PartialOrd::partial_cmp(&self.favourite, &other.favourite) {
             Some(Ordering::Equal) => match PartialOrd::partial_cmp(&self.name, &other.name) {
                 Some(Ordering::Equal) => {
-                    PartialOrd::partial_cmp(&self.partition_count, &other.partition_count).unwrap()
+                    PartialOrd::partial_cmp(&self.partition_count, &other.partition_count)
+                        .expect("Failed to compare partition_count")
                 }
-                cmp => cmp.unwrap(),
+                cmp => cmp.expect("Failed to compare name"),
             },
             Some(Ordering::Less) => Ordering::Greater,
             Some(Ordering::Greater) => Ordering::Less,
-            cmp => cmp.unwrap(),
+            cmp => cmp.expect("Failed to compare favourite"),
         }
     }
 }
@@ -256,8 +257,6 @@ pub struct TopicsTabInit {
 pub struct TopicsTabModel {
     pub current: Option<KrustConnection>,
     pub topics_wrapper: TypedColumnView<TopicListItem, gtk::SingleSelection>,
-    pub is_loading: bool,
-    pub search_text: String,
     pub create_topic: Controller<CreateTopicDialogModel>,
     pub confirmation_alert: AlertDialog,
     pub selected_topic_name: Option<String>,
@@ -281,7 +280,7 @@ pub enum TopicsTabMsg {
     Ignore,
     SelectTopic(u32),
     CacheClicked {
-        connection_id: usize,
+        connection_id: isize,
         topic_name: String,
     },
 }
@@ -303,7 +302,9 @@ impl TopicsTabModel {
     fn fetch_persited_topics(&self) -> Result<HashMap<String, KrustTopic>, ExternalError> {
         let result = if let Some(conn) = self.current.clone() {
             let mut repo = Repository::new();
-            let topics = repo.find_topics_by_connection(conn.id.unwrap())?;
+            let topics = repo
+                .find_topics_by_connection(conn.id.expect("No connection ID"))
+                .expect("Failed to find topics");
             debug!("fetch_persited_topics::{:?}", topics);
             topics
                 .into_iter()
@@ -443,8 +444,6 @@ impl FactoryComponent for TopicsTabModel {
         let model = TopicsTabModel {
             current: Some(connection),
             topics_wrapper: view_wrapper,
-            is_loading: false,
-            search_text: String::default(),
             create_topic,
             confirmation_alert,
             selected_topic_name: None,
@@ -459,7 +458,7 @@ impl FactoryComponent for TopicsTabModel {
         let snd: FactorySender<TopicsTabModel> = sender.clone();
         topics_view
             .model()
-            .unwrap()
+            .expect("Failed to get model")
             .connect_selection_changed(move |selection_model, _i, _j| {
                 let size = selection_model.selection().size();
                 if size == 1 {
@@ -490,7 +489,10 @@ impl FactoryComponent for TopicsTabModel {
             }
             TopicsTabMsg::Ignore => {}
             TopicsTabMsg::SelectTopic(idx) => {
-                let item = self.topics_wrapper.get_visible(idx).unwrap();
+                let item = self
+                    .topics_wrapper
+                    .get_visible(idx)
+                    .expect("Failed to get item at index");
                 let topic_name = item.borrow().name.clone();
                 self.selected_topic_name = Some(topic_name);
             }
@@ -504,7 +506,7 @@ impl FactoryComponent for TopicsTabModel {
             }
             TopicsTabMsg::ConfirmDeleteTopic => {
                 info!("deleting topic {:?}", self.selected_topic_name.clone());
-                let connection = self.current.clone().unwrap();
+                let connection = self.current.clone().expect("No current connection");
                 if let Some(topic_name) = self.selected_topic_name.clone() {
                     sender.oneshot_command(async move {
                         let kafka = KafkaBackend::new(&connection);
@@ -526,12 +528,10 @@ impl FactoryComponent for TopicsTabModel {
                     .add_filter(move |item| item.name.contains(search_term.as_str()));
             }
             TopicsTabMsg::List(conn) => {
-                STATUS_BROKER.send(StatusBarMsg::Start);
-                let id = Uuid::new_v4();
-                TOASTER_BROKER.send(AppMsg::ShowToast(
-                    id.to_string(),
-                    "Connecting...".to_string(),
-                ));
+                STATUS_BROKER.send(StatusBarMsg::StartWithInfo {
+                    text: Some("Connecting...".to_string()),
+                    mode: None,
+                });
                 self.topics_wrapper.clear();
                 self.current = Some(conn.clone());
                 let result_topics_map = self.fetch_persited_topics();
@@ -551,11 +551,19 @@ impl FactoryComponent for TopicsTabModel {
                                             topic.cached.clone_from(&t.cached);
                                         }
                                     }
-                                    TOASTER_BROKER.send(AppMsg::HideToast(id.to_string()));
+                                    STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                                        text: Some("Topics listed!".to_string()),
+                                        mode: None,
+                                    });
                                     CommandMsg::ListFinished(topics)
                                 }
                                 Err(error) => {
-                                    TOASTER_BROKER.send(AppMsg::HideToast(id.to_string()));
+                                    STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                                        text: Some(
+                                            format!("Problem listing topics {}", error).to_string(),
+                                        ),
+                                        mode: Some(StatusBarMode::Error),
+                                    });
                                     output.emit(TopicsTabOutput::HandleError(conn.clone(), true));
                                     let display_error = if let ExternalError::KafkaUnexpectedError(
                                         rdkafka::error::KafkaError::MetadataFetch(_),
@@ -574,7 +582,10 @@ impl FactoryComponent for TopicsTabModel {
                         });
                     }
                     Err(err) => {
-                        TOASTER_BROKER.send(AppMsg::HideToast(id.to_string()));
+                        STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
+                            text: Some(format!("Problem listing topics {}", err).to_string()),
+                            mode: Some(StatusBarMode::Error),
+                        });
                         sender
                             .output_sender()
                             .emit(TopicsTabOutput::HandleError(conn.clone(), true));
@@ -583,7 +594,10 @@ impl FactoryComponent for TopicsTabModel {
                 };
             }
             TopicsTabMsg::OpenTopic(idx) => {
-                let item = self.topics_wrapper.get_visible(idx).unwrap();
+                let item = self
+                    .topics_wrapper
+                    .get_visible(idx)
+                    .expect("Failed to get item at index");
                 let conn_id = self.current.as_ref().and_then(|c| c.id);
                 let connection = self.current.clone();
                 let topic = KrustTopic {
@@ -596,23 +610,29 @@ impl FactoryComponent for TopicsTabModel {
                 };
                 sender
                     .output(TopicsTabOutput::OpenMessagesPage(
-                        connection.unwrap(),
+                        connection.expect("Failed to get connection"),
                         topic,
                     ))
-                    .unwrap();
+                    .expect("Failed to send open messages output");
             }
             TopicsTabMsg::FavouriteToggled {
                 topic_name,
                 is_active,
             } => {
                 info!("topic {} favourite toggled {}", topic_name, is_active);
-                let conn_id = self.current.clone().unwrap().id.unwrap();
+                let conn_id = self
+                    .current
+                    .clone()
+                    .expect("No current connection")
+                    .id
+                    .unwrap_or_default();
                 let mut repo = Repository::new();
                 let mut topic = repo.find_topic(conn_id, &topic_name);
                 info!("persisted topic::{:?}", &topic);
                 if let Some(topic) = topic.as_mut() {
                     topic.favourite = Some(is_active);
-                    repo.save_topic(conn_id, topic).unwrap();
+                    repo.save_topic(conn_id, topic)
+                        .expect("Failed to save topic");
                 } else if is_active {
                     let topic = KrustTopic {
                         connection_id: Some(conn_id),
@@ -622,7 +642,8 @@ impl FactoryComponent for TopicsTabModel {
                         total: None,
                         favourite: Some(is_active),
                     };
-                    repo.save_topic(conn_id, &topic).unwrap();
+                    repo.save_topic(conn_id, &topic)
+                        .expect("Failed to save new topic");
                 }
                 //sender.input(TopicsTabMsg::List(self.current.clone().unwrap()));
             }
@@ -676,7 +697,8 @@ impl FactoryComponent for TopicsTabModel {
                     scroll_result
                 );
                 STATUS_BROKER.send(StatusBarMsg::StopWithInfo {
-                    text: Some("Topics loaded!".into()),
+                    text: Some("Topics listed!".to_string()),
+                    mode: Some(StatusBarMode::Info),
                 });
             }
             CommandMsg::ShowError(error) => {

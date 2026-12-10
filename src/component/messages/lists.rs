@@ -114,7 +114,7 @@ impl MessageListItem {
     pub fn new(value: KrustMessage, timestamp_formatter: String) -> Self {
         Self {
             offset: value.offset,
-            partition: value.partition,
+            partition: value.partition.unwrap_or_default(),
             key: value.key.unwrap_or_default(),
             value: value.value,
             timestamp: value.timestamp,
