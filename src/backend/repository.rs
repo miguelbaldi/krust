@@ -159,6 +159,36 @@ pub struct MessagesSearchOrder {
     pub order: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchScope {
+    #[default]
+    Value,
+    Headers,
+    ValueHeaders,
+}
+
+impl std::fmt::Display for SearchScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SearchScope::Value => write!(f, "Value"),
+            SearchScope::Headers => write!(f, "Headers"),
+            SearchScope::ValueHeaders => write!(f, "Value/Headers"),
+        }
+    }
+}
+
+impl SearchScope {
+    pub const VALUES: [Self; 3] = [Self::Value, Self::Headers, Self::ValueHeaders];
+
+    fn sql_where_clause(&self) -> &'static str {
+        match self {
+            SearchScope::Value => "value LIKE :search",
+            SearchScope::Headers => "headers LIKE :search",
+            SearchScope::ValueHeaders => "value LIKE :search OR headers LIKE :search",
+        }
+    }
+}
+
 impl MessagesRepository {
     pub fn new(connection_id: isize, topic_name: &String) -> Self {
         let path = PathBuf::from(Settings::read().unwrap_or_default().cache_dir.as_str());
@@ -243,11 +273,18 @@ impl MessagesRepository {
         }
     }
 
-    pub fn count_messages(&mut self, search: Option<String>) -> Result<isize, ExternalError> {
+    pub fn count_messages(
+        &mut self,
+        search: Option<String>,
+        scope: SearchScope,
+    ) -> Result<isize, ExternalError> {
         let conn = self.get_connection();
         let mut stmt_count = match search {
             Some(_) => {
-                conn.prepare_cached("SELECT COUNT(1) FROM kr_message WHERE value LIKE :search")?
+                conn.prepare_cached(format!(
+                    "SELECT COUNT(1) FROM kr_message WHERE {}",
+                    scope.sql_where_clause()
+                ).as_str())?
             }
             None => conn.prepare_cached("SELECT COUNT(1) FROM kr_message")?,
         };
@@ -308,6 +345,7 @@ impl MessagesRepository {
         page_size: u16,
         order: Option<MessagesSearchOrder>,
         search: Option<String>,
+        scope: SearchScope,
     ) -> Result<Vec<KrustMessage>, ExternalError> {
         let conn = self.get_connection();
         let order = order
@@ -321,8 +359,9 @@ impl MessagesRepository {
                 "SELECT partition, offset, key, value, timestamp, headers FROM (
                     SELECT ROW_NUMBER () OVER (ORDER BY {}) rownum, partition, offset, key, value, timestamp, headers
                     FROM kr_message
-                    WHERE value LIKE :search)
-                WHERE rownum > {} AND rownum <= {}", order, from, to).as_str(),
+                    WHERE {})
+                WHERE rownum > {} AND rownum <= {}", order, scope.sql_where_clause(), from, to)
+                    .as_str(),
             )?,
             None => conn.prepare_cached(
                 format!(

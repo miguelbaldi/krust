@@ -19,7 +19,7 @@ use super::{
     kafka::{CacheMessagesRequest, KafkaBackend, KafkaFetch},
     repository::{
         FetchMode, KrustConnection, KrustMessage, KrustTopic, KrustTopicCache, MessagesRepository,
-        MessagesSearchOrder,
+        MessagesSearchOrder, SearchScope,
     },
 };
 
@@ -42,6 +42,7 @@ pub struct MessagesRequest {
     pub page: isize,
     pub search_order: Option<MessagesSearchOrder>,
     pub search: Option<String>,
+    pub search_scope: SearchScope,
     pub fetch: KafkaFetch,
     pub max_messages: i64,
     pub cache: Option<KrustTopicCache>,
@@ -218,7 +219,7 @@ impl MessagesWorker {
                     info!("cache refreshed");
                 }
                 mrepo
-                    .count_messages(request.search.clone())
+                    .count_messages(request.search.clone(), request.search_scope)
                     .unwrap_or_default()
             }
             None => {
@@ -239,7 +240,7 @@ impl MessagesWorker {
                     kafka.cache_messages(&cache_request).await.unwrap();
                 }
                 mrepo
-                    .count_messages(request.search.clone())
+                    .count_messages(request.search.clone(), request.search_scope)
                     .unwrap_or_default()
             }
         };
@@ -263,6 +264,7 @@ impl MessagesWorker {
                 request.page_size,
                 request.search_order.clone(),
                 request.search.clone(),
+                request.search_scope,
             )
             .unwrap();
         TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), 1.0));

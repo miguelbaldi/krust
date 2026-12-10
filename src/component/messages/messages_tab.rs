@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::*;
 
 use crate::backend::kafka::KafkaBackend;
-use crate::backend::repository::{KrustTopicCache, MessagesSearchOrder};
+use crate::backend::repository::{KrustTopicCache, MessagesSearchOrder, SearchScope};
 use crate::backend::settings::Settings;
 use crate::backend::worker::MessagesTotalCounterRequest;
 use crate::component::settings_dialog::MessagesSortOrder;
@@ -80,6 +80,8 @@ pub struct MessagesTabModel {
     page_size: u16,
     fetch_type_combo: Controller<SimpleComboBox<KafkaFetch>>,
     fetch_type: KafkaFetch,
+    search_scope_combo: Controller<SimpleComboBox<SearchScope>>,
+    search_scope: SearchScope,
     max_messages: f64,
     messages_menu_popover: gtk::PopoverMenu,
     add_messages: Controller<MessagesSendDialogModel>,
@@ -118,6 +120,7 @@ pub enum MessagesTabMsg {
     LiveSearchMessages(String),
     PageSizeChanged(usize),
     FetchTypeChanged(usize),
+    SearchScopeChanged(usize),
     ToggleMode(bool),
     DigitsOnly(f64),
     CopyMessages(Copy),
@@ -272,6 +275,9 @@ impl FactoryComponent for MessagesTabModel {
                             connect_activate[sender] => move |_entry| {
                                 sender.input(MessagesTabMsg::SearchMessages);
                             },
+                        },
+                        self.search_scope_combo.widget() -> &gtk::ComboBoxText {
+                            set_margin_start: 5,
                         },
                         self.fetch_type_combo.widget() -> &gtk::ComboBoxText {
                             set_margin_start: 5,
@@ -485,6 +491,12 @@ impl FactoryComponent for MessagesTabModel {
                 active_index: Some(fetch_type_default_idx),
             })
             .forward(sender.input_sender(), MessagesTabMsg::FetchTypeChanged);
+        let search_scope_combo = SimpleComboBox::builder()
+            .launch(SimpleComboBox {
+                variants: SearchScope::VALUES.to_vec(),
+                active_index: Some(0),
+            })
+            .forward(sender.input_sender(), MessagesTabMsg::SearchScopeChanged);
 
         let messages_popover_menu = gtk::PopoverMenu::builder().build();
         let mut messages_actions = RelmActionGroup::<MessagesListActionGroup>::new();
@@ -564,6 +576,8 @@ impl FactoryComponent for MessagesTabModel {
             page_size: AVAILABLE_PAGE_SIZES[default_idx],
             fetch_type_combo,
             fetch_type: KafkaFetch::default(),
+            search_scope_combo,
+            search_scope: SearchScope::default(),
             max_messages: 1000.0,
             messages_menu_popover: messages_popover_menu,
             add_messages,
@@ -748,6 +762,23 @@ impl FactoryComponent for MessagesTabModel {
                 self.fetch_type = fetch_type;
                 self.fetch_type_combo.widget().queue_allocate();
             }
+            MessagesTabMsg::SearchScopeChanged(_idx) => {
+                let scope = match self.search_scope_combo.model().get_active_elem() {
+                    Some(s) => *s,
+                    None => SearchScope::default(),
+                };
+                self.search_scope = scope;
+                self.search_scope_combo.widget().queue_allocate();
+                match self.mode {
+                    MessagesMode::Live => {
+                        let term = widgets.messages_search_entry.text().to_string();
+                        sender.input(MessagesTabMsg::LiveSearchMessages(term));
+                    }
+                    MessagesMode::Cached { refresh: _ } => {
+                        sender.input(MessagesTabMsg::SearchMessages);
+                    }
+                }
+            }
             MessagesTabMsg::CopyMessages(copy) => {
                 info!("copy selected messages");
                 let mut selected_items = vec![];
@@ -867,8 +898,25 @@ impl FactoryComponent for MessagesTabModel {
                     MessagesMode::Live => {
                         self.messages_wrapper.clear_filters();
                         let search_term = term.clone();
-                        self.messages_wrapper
-                            .add_filter(move |item| item.value.contains(search_term.as_str()));
+                        let scope = self.search_scope;
+                        self.messages_wrapper.add_filter(move |item| {
+                            if search_term.is_empty() {
+                                return true;
+                            }
+                            let headers_match = item.headers.iter().any(|h| {
+                                h.key.contains(search_term.as_str())
+                                    || h.value
+                                        .as_deref()
+                                        .is_some_and(|v| v.contains(search_term.as_str()))
+                            });
+                            match scope {
+                                SearchScope::Value => item.value.contains(search_term.as_str()),
+                                SearchScope::Headers => headers_match,
+                                SearchScope::ValueHeaders => {
+                                    item.value.contains(search_term.as_str()) || headers_match
+                                }
+                            }
+                        });
                         let total = widgets.messages_view.model().unwrap().n_items();
                         info!("Total messages::{}", total);
                         fill_pagination(widgets, total as isize, 0);
@@ -917,6 +965,7 @@ impl FactoryComponent for MessagesTabModel {
                 let search_order = self.cache_search_order.clone();
                 let search = get_search_term(widgets);
                 let fetch = self.fetch_type.clone();
+                let search_scope = self.search_scope;
                 let max_messages: i64 = self.max_messages as i64;
                 widgets
                     .pag_current_entry
@@ -946,6 +995,7 @@ impl FactoryComponent for MessagesTabModel {
                             search_order,
                             page_size,
                             search,
+                            search_scope,
                             fetch,
                             max_messages,
                             cache,
