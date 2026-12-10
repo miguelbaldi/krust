@@ -18,7 +18,6 @@ use relm4::{
     typed_view::column::TypedColumnView,
     *,
 };
-
 use relm4_components::simple_combo_box::{SimpleComboBox, SimpleComboBoxMsg};
 use tokio_util::sync::CancellationToken;
 use tracing::*;
@@ -55,7 +54,7 @@ use super::messages_cache_settings_dialog::{
 };
 use super::messages_send_dialog::MessagesSendDialogMsg;
 use super::{lists::MessageKeyColumn, messages_send_dialog::MessagesSendDialogModel};
-use copypasta::{ClipboardContext, ClipboardProvider};
+use copypasta::{ClipboardContext, ClipboardProvider, nop_clipboard};
 use humansize::{format_size, DECIMAL};
 
 // page actions
@@ -455,6 +454,7 @@ impl FactoryComponent for MessagesTabModel {
 
     }
 
+
     fn init_model(open: Self::Init, _index: &DynamicIndex, sender: FactorySender<Self>) -> Self {
         // Initialize the messages ListView wrapper
         let mut messages_wrapper = TypedColumnView::<MessageListItem, gtk::MultiSelection>::new();
@@ -547,7 +547,12 @@ impl FactoryComponent for MessagesTabModel {
                     MessagesTabMsg::UpdateCacheSettings(cache)
                 }
             });
-        let clipboard = Box::new(ClipboardContext::new().unwrap());
+
+        #[cfg(target_os = "linux")]
+        let clipboard = create_wayland_clipboard();
+        #[cfg(not(target_os = "linux"))]
+        let clipboard = create_clipboard();
+
         let model = MessagesTabModel {
             token: CancellationToken::new(),
             mode: MessagesMode::Live,
@@ -770,6 +775,7 @@ impl FactoryComponent for MessagesTabModel {
                         Copy::Value => copy_value(&selected_items),
                         Copy::Key => copy_key(&selected_items),
                     };
+                    trace!("Copied::{}", data.clone().unwrap_or_default());
                     if let Ok(data) = data {
                         CommandMsg::CopyToClipboard(data)
                     } else {
@@ -1166,7 +1172,7 @@ impl FactoryComponent for MessagesTabModel {
             }
             CommandMsg::CopyToClipboard(data) => {
                 let data_size = format_size(data.len(), DECIMAL);
-                info!("setting text to clipboard: {}", data_size);
+                info!("setting text to clipboard: {} / {}", data_size, data.clone());
                 let (message, mode) = match self.clipboard.set_contents(data) {
                     Ok(_) => ("Copied!".to_string(), StatusBarMode::Info),
                     Err(err) => {
@@ -1204,6 +1210,50 @@ impl MessagesTabModel {
         let mut repo = Repository::new();
         repo.find_topic_cache(connection_id, topic_name)
     }
+}
+
+fn create_clipboard() -> Box<dyn ClipboardProvider> {
+    match ClipboardContext::new() {
+        Ok(clipboard) => {
+            debug!("Configured with normal clipboard");
+            Box::new(clipboard)
+        }
+        Err(_) => {
+            debug!("Could not create clipboard running with no operation clipboard");
+            Box::new(
+                nop_clipboard::NopClipboardContext::new()
+                    .expect("no operation clipboard can never fail"),
+            )
+        }
+    }
+}
+
+
+#[cfg(target_os = "linux")]
+fn create_wayland_clipboard() -> Box<dyn ClipboardProvider> {
+    use gdk_wayland::prelude::*;
+    use gdk_wayland::ffi::gdk_wayland_display_get_wl_display;
+    use gdk_wayland::WaylandDisplay;
+    use copypasta::wayland_clipboard;
+    let display = gdk_wayland::gdk::Display::default().expect("No GDK display");
+    let wayland_display = display
+        .downcast_ref::<WaylandDisplay>();
+
+    let clipboard: Box<dyn ClipboardProvider> = if let Some(wl_display) = wayland_display {
+        info!("Wayland clipboard!");
+        // Note: `as_ptr()` on WaylandDisplay already returns *mut GdkWaylandDisplay,
+        // so no type annotation is needed:
+        let ptr = wl_display.as_ptr();
+        let wl_display = unsafe {
+            gdk_wayland_display_get_wl_display(
+                ptr
+            )
+        };
+        unsafe { Box::new(wayland_clipboard::create_clipboards_from_external(wl_display).1) }
+    } else {
+        create_clipboard()
+    };
+    clipboard
 }
 
 fn get_search_term(widgets: &mut MessagesTabModelWidgets) -> Option<String> {

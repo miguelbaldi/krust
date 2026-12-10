@@ -91,8 +91,8 @@ impl Component for StatusBarModel {
             },
             #[name(status_banner)]
             adw::Banner {
-                set_title: "Um teste",
-                set_revealed: true,
+                set_title: "",
+                set_revealed: false,
                 set_use_markup: true,
             }
         },
