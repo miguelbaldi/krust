@@ -1,6 +1,10 @@
-// Copyright (c) 2024, Miguel A. Baldi Hörlle <miguel.horlle@gmail.com>. All rights reserved. Use of
-// this source code is governed by the GPL-3.0 license that can be
-// found in the COPYING file.
+// Copyright (C) 2024, 2026 Miguel A. Baldi Hörlle <miguel@baldi.dev>
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+//
 
 use futures::future;
 use rdkafka::admin::{AdminClient, AdminOptions, NewTopic, TopicReplication};
@@ -702,7 +706,7 @@ impl KafkaBackend {
                 ) => {}
             }
         });
-        let timeout = self.timeout();
+        let timeout = self.timeout().clamp(Duration::from_secs(1), Duration::from_secs(10));
         let mk_consumer = |worker_id: String| {
             let timeout = Arc::new(timeout);
             let consumer = consumer.clone();
@@ -828,7 +832,7 @@ impl KafkaBackend {
         total: isize,
         part_last_offset_map: Arc<HashMap<i32, i64>>,
     ) {
-        let timeout = timeout.mul_f32(3.0);
+        let timeout = timeout.mul_f32(1.1);
         info!("Starting consumer-{}::timeout::{:?}", worker_id, timeout);
         let local_counter: Arc<AtomicIsize> = Arc::new(AtomicIsize::new(0));
         loop {
@@ -845,7 +849,7 @@ impl KafkaBackend {
                         let max_offset = *part_last_offset_map
                             .get(&current_partition)
                             .expect("should have partition last offset");
-                        if current_offset < max_offset {
+                        if current_offset <= max_offset {
                             let payload = match m.payload_view::<str>() {
                                 None => "",
                                 Some(Ok(s)) => s,

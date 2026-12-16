@@ -25,15 +25,13 @@ change_in_place: true
 
 licenses:
   - files: any
+    use_dynamic_year_ranges: true
     ident: GPL-3.0
     unwrap_text: false
     authors:
       - name: Miguel A. Baldi Hörlle
-        email: miguel.horlle@gmail.com
-    template: |
-      Copyright (c) [year], [name of author]. All rights reserved. Use of
-      this source code is governed by the [ident] license that can be
-      found in the COPYING file.
+        email: miguel@baldi.dev
+    auto_template: true
 
 # Define type of comment characters to apply based on file extensions.
 comments:
