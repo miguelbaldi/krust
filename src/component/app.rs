@@ -1,6 +1,10 @@
-// Copyright (c) 2024, Miguel A. Baldi Hörlle <miguel.horlle@gmail.com>. All rights reserved. Use of
-// this source code is governed by the GPL-3.0 license that can be
-// found in the COPYING file.
+// Copyright (C) 2024, 2026 Miguel A. Baldi Hörlle <miguel@baldi.dev>
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+//
 
 //! Application entrypoint.
 
@@ -418,8 +422,7 @@ impl Component for AppModel {
                                 conn_to_update.security_type = new_conn.security_type;
                                 conn_to_update.sasl_mechanism = new_conn.sasl_mechanism;
                                 conn_to_update.sasl_username = new_conn.sasl_username;
-                                conn_to_update.sasl_password_encrypted =
-                                    new_conn.sasl_password_encrypted;
+                                conn_to_update.sasl_password = new_conn.sasl_password;
                                 conn_to_update.color = new_conn.color;
                                 conn_to_update.timeout = new_conn.timeout;
                             }

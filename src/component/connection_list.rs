@@ -1,6 +1,10 @@
-// Copyright (c) 2024, Miguel A. Baldi Hörlle <miguel.horlle@gmail.com>. All rights reserved. Use of
-// this source code is governed by the GPL-3.0 license that can be
-// found in the COPYING file.
+// Copyright (C) 2024, 2026 Miguel A. Baldi Hörlle <miguel@baldi.dev>
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+//
 
 use adw::{prelude::*, AlertDialog};
 use relm4::{
@@ -40,7 +44,7 @@ pub struct ConnectionListModel {
     pub security_type: KrustConnectionSecurityType,
     pub sasl_mechanism: Option<String>,
     pub sasl_username: Option<String>,
-    pub sasl_password_encrypted: Option<String>,
+    pub sasl_password: Option<String>,
     pub color: Option<String>,
     pub timeout: Option<isize>,
     pub is_connected: bool,
@@ -57,7 +61,7 @@ impl From<&mut ConnectionListModel> for KrustConnection {
             security_type: value.security_type.clone(),
             sasl_mechanism: value.sasl_mechanism.clone(),
             sasl_username: value.sasl_username.clone(),
-            sasl_password_encrypted: value.sasl_password_encrypted.clone(),
+            sasl_password: value.sasl_password.clone(),
             color: value.color.clone(),
             timeout: value.timeout,
         }
@@ -138,7 +142,7 @@ impl FactoryComponent for ConnectionListModel {
             security_type: conn.security_type,
             sasl_mechanism: conn.sasl_mechanism,
             sasl_username: conn.sasl_username,
-            sasl_password_encrypted: conn.sasl_password_encrypted,
+            sasl_password: conn.sasl_password,
             color: conn.color,
             timeout: conn.timeout,
             is_connected: false,

@@ -1,6 +1,10 @@
-// Copyright (c) 2024, Miguel A. Baldi Hörlle <miguel.horlle@gmail.com>. All rights reserved. Use of
-// this source code is governed by the GPL-3.0 license that can be
-// found in the COPYING file.
+// Copyright (C) 2024, 2026 Miguel A. Baldi Hörlle <miguel@baldi.dev>
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+//
 
 use adw::prelude::*;
 use copypasta::ClipboardProvider;
@@ -319,7 +323,7 @@ impl Component for MessageViewerModel {
                 let selection = buffer.selection_bounds();
                 let result = match self.search_context.clone() {
                     Some(context) => {
-                        let forward_result = match selection.clone() {
+                        let forward_result = match selection {
                             Some((_start, end)) => context.forward(&end),
                             None => {
                                 info!("[NEXT]Nothing selected, starting");
@@ -337,7 +341,7 @@ impl Component for MessageViewerModel {
                         None
                     }
                 };
-                if let Some((start, end, is_wrapped)) = result.clone() {
+                if let Some((start, end, is_wrapped)) = result {
                     info!("[NEXT]Wrappers? {}", is_wrapped);
                     buffer.select_range(&start, &end);
                 };
