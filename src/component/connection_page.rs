@@ -69,7 +69,7 @@ pub struct ConnectionPageModel {
     security_type: KrustConnectionSecurityType,
     sasl_mechanism: String,
     sasl_username: String,
-    sasl_password_encrypted: String,
+    sasl_password: String,
     security_type_combo: Controller<SimpleComboRow<KrustConnectionSecurityType>>,
     color_picker_dialog: Controller<ColorPickerDialog>,
     timeout: Option<f64>,
@@ -129,9 +129,9 @@ impl Component for ConnectionPageModel {
                     },
                     #[name = "sasl_password_entry" ]
                     adw::PasswordEntryRow {
-                         set_title: "SASL password",
-                         set_text: model.sasl_password_encrypted.as_str(),
-                     },
+                        set_title: "SASL password",
+                        set_text: model.sasl_password.as_str(),
+                    },
                     #[name = "color_button" ]
                     gtk::ColorDialogButton {
                         set_dialog = model.color_picker_dialog.widget() -> &gtk::ColorDialog {},
@@ -215,10 +215,10 @@ impl Component for ConnectionPageModel {
                 .as_ref()
                 .map(|c| c.sasl_username.clone().unwrap_or_default())
                 .unwrap_or_default(),
-            sasl_password_encrypted: current
+            sasl_password: current
                 .borrow()
                 .as_ref()
-                .map(|c| c.sasl_password_encrypted.clone().unwrap_or_default())
+                .map(|c| c.sasl_password.clone().unwrap_or_default())
                 .unwrap_or_default(),
             current: current_connection,
             color_picker_dialog,
@@ -286,7 +286,7 @@ impl Component for ConnectionPageModel {
                 self.security_type = KrustConnectionSecurityType::default();
                 self.sasl_mechanism = String::default();
                 self.sasl_username = String::default();
-                self.sasl_password_encrypted = String::default();
+                self.sasl_password = String::default();
                 self.current = None;
                 self.current_index = None;
                 root.queue_allocate();
@@ -304,7 +304,7 @@ impl Component for ConnectionPageModel {
                     "" => None,
                     vstr => Some(vstr.to_string()),
                 };
-                let sasl_password_encrypted = match widgets.sasl_password_entry.text().as_str() {
+                let sasl_password = match widgets.sasl_password_entry.text().as_str() {
                     "" => None,
                     vstr => Some(vstr.to_string()),
                 };
@@ -328,7 +328,7 @@ impl Component for ConnectionPageModel {
                             name,
                             brokers_list,
                             sasl_username,
-                            sasl_password_encrypted,
+                            sasl_password,
                             sasl_mechanism,
                             security_type,
                             color: Some(color.to_string()),
@@ -357,7 +357,7 @@ impl Component for ConnectionPageModel {
                 self.security_type = conn.security_type.clone();
                 self.sasl_mechanism = conn.sasl_mechanism.unwrap_or_default();
                 self.sasl_username = conn.sasl_username.unwrap_or_default();
-                self.sasl_password_encrypted = conn.sasl_password_encrypted.unwrap_or_default();
+                self.sasl_password = conn.sasl_password.unwrap_or_default();
                 self.timeout = conn.timeout.map(|t| t as f64);
                 widgets.name_entry.set_text(self.name.clone().as_str());
                 widgets
@@ -377,7 +377,7 @@ impl Component for ConnectionPageModel {
                     .set_text(self.sasl_username.clone().as_str());
                 widgets
                     .sasl_password_entry
-                    .set_text(self.sasl_password_encrypted.clone().as_str());
+                    .set_text(self.sasl_password.clone().as_str());
                 let sasl_visible = match &self.security_type {
                     KrustConnectionSecurityType::PLAINTEXT => false,
                     KrustConnectionSecurityType::SASL_PLAINTEXT => true,

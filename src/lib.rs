@@ -14,7 +14,6 @@
 mod backend;
 mod component;
 pub mod config;
-pub mod encryption;
 mod modals;
 
 pub use backend::repository::Repository;

@@ -464,7 +464,6 @@ impl FactoryComponent for MessagesTabModel {
 
     }
 
-
     fn init_model(open: Self::Init, _index: &DynamicIndex, sender: FactorySender<Self>) -> Self {
         // Initialize the messages ListView wrapper
         let mut messages_wrapper = TypedColumnView::<MessageListItem, gtk::MultiSelection>::new();

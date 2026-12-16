@@ -422,8 +422,7 @@ impl Component for AppModel {
                                 conn_to_update.security_type = new_conn.security_type;
                                 conn_to_update.sasl_mechanism = new_conn.sasl_mechanism;
                                 conn_to_update.sasl_username = new_conn.sasl_username;
-                                conn_to_update.sasl_password_encrypted =
-                                    new_conn.sasl_password_encrypted;
+                                conn_to_update.sasl_password = new_conn.sasl_password;
                                 conn_to_update.color = new_conn.color;
                                 conn_to_update.timeout = new_conn.timeout;
                             }

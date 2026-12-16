@@ -237,10 +237,7 @@ impl KafkaBackend {
                     )
                     .set(
                         "sasl.password",
-                        self.config
-                            .sasl_password_encrypted
-                            .clone()
-                            .unwrap_or_default(),
+                        self.config.sasl_password.clone().unwrap_or_default(),
                     )
                     //.set("sasl.jaas.config", self.config.jaas_config.clone().unwrap_or_default())
                     .set_log_level(RDKafkaLogLevel::Debug)
