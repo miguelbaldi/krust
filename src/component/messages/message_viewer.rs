@@ -323,7 +323,7 @@ impl Component for MessageViewerModel {
                 let selection = buffer.selection_bounds();
                 let result = match self.search_context.clone() {
                     Some(context) => {
-                        let forward_result = match selection.clone() {
+                        let forward_result = match selection {
                             Some((_start, end)) => context.forward(&end),
                             None => {
                                 info!("[NEXT]Nothing selected, starting");
@@ -341,7 +341,7 @@ impl Component for MessageViewerModel {
                         None
                     }
                 };
-                if let Some((start, end, is_wrapped)) = result.clone() {
+                if let Some((start, end, is_wrapped)) = result {
                     info!("[NEXT]Wrappers? {}", is_wrapped);
                     buffer.select_range(&start, &end);
                 };

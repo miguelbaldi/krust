@@ -530,8 +530,8 @@ impl Repository {
             let k_topics = backup_conn.find_topics_by_connection(konn.id.unwrap())?;
             for ktopic in k_topics {
                 let kt = new_repo.save_topic(kc.id.unwrap(), &ktopic)?;
-                if ktopic.cached.is_some() {
-                    new_repo.save_topic_cache(kc.id.unwrap(), kt.name, &ktopic.cached.unwrap())?;
+                if let Some(cached) = ktopic.cached {
+                    new_repo.save_topic_cache(kc.id.unwrap(), kt.name, &cached)?;
                 }
             }
         }

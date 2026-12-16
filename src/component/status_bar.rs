@@ -196,6 +196,6 @@ impl StatusBarModel {
                 text
             ),
         };
-        return markup_text;
+        markup_text
     }
 }

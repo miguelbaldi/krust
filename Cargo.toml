@@ -1,11 +1,10 @@
 [package]
 name = "krust"
-rust-version = "1.92"
 publish = false
 version = "0.0.0"
 edition = "2021"
 resolver = "2"
-authors = ["Miguel A. Baldi Hörlle <miguel.horlle@gmail.com>"]
+authors = ["Miguel A. Baldi Hörlle <miguele@baldi.dev>"]
 description = "Kafka desktop client"
 repository = "https://github.com/miguelbaldi/krust"
 license = "GPL-3.0-or-later"

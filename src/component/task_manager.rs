@@ -59,7 +59,7 @@ impl SidebarListItem {
         match variant {
             TaskVariant::FetchMessages => {
                 if counter > 1 {
-                    format!("Fetching {} topics", &counter)
+                    format!("Fetching {} topics", counter)
                 } else {
                     String::from("Fetching topic")
                 }
@@ -149,10 +149,10 @@ impl TaskListItem {
     fn task_label(&mut self) -> String {
         match self.value.variant {
             TaskVariant::FetchMessages => {
-                format!("Fetching {}", &self.value.name.clone().unwrap_or_default())
+                format!("Fetching {}", self.value.name.clone().unwrap_or_default())
             }
             TaskVariant::SendMessages => {
-                format!("Sending messages to {}", &self.value.name.clone().unwrap_or_default())
+                format!("Sending messages to {}", self.value.name.clone().unwrap_or_default())
             }
         }
     }
