@@ -1,19 +1,32 @@
-// Copyright (C) 2024, 2026 Miguel A. Baldi Hörlle <miguel@baldi.dev>
-// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3.
-//
-// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
-//
+// Copyright (c) 2024, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
+// this source code is governed by the GPL-3.0 license that can be
+// found in the COPYING file.
 
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::path::PathBuf;
 use tracing::*;
 
-use crate::{
-    DATE_TIME_FORMAT, DATE_TIME_WITH_MILLIS_FORMAT, component::settings_dialog::MessagesSortOrder, config::{ExternalError, ensure_app_config_dir, ensure_path_dir},
+use strum::{Display, EnumString};
+
+use super::{
+    DATE_TIME_FORMAT, DATE_TIME_WITH_MILLIS_FORMAT,
+    config::{ExternalError, ensure_app_config_dir, ensure_path_dir},
 };
+
+pub const MESSAGE_COLUMNS: [&str; 4] = ["Offset", "Partition", "Key", "Date/time (Timestamp)"];
+
+#[derive(Clone, Debug, Display, EnumString, Default)]
+pub enum MessagesSortOrder {
+    Ascending,
+    Descending,
+    #[default]
+    Default,
+}
+
+impl MessagesSortOrder {
+    pub const VALUES: [Self; 3] = [Self::Default, Self::Ascending, Self::Descending];
+}
 
 /// Application global settings
 #[derive(Debug, Clone, Serialize, Deserialize)]

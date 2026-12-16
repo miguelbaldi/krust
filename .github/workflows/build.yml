@@ -1,0 +1,101 @@
+name: Build
+
+on:
+  pull_request:
+    paths:
+      - "**.rs"
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+  push:
+    branches:
+      - "*"
+    paths:
+      - ".github/workflows/*.yml"
+      - ".github/linux-deps.txt"
+      - "**.rs"
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+  merge_group:
+    paths:
+      - "**.rs"
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@master # recommended when specifying toolchain
+        with:
+          toolchain: nightly
+          components: rustfmt
+
+      - run: cargo +nightly fmt --all -- --check --color=always
+  build-clippy-test:
+    name: Build, Clippy, & Test
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-latest
+            env: x86_64
+            rustflags: ""
+          - platform: linux
+            os: ubuntu-latest
+            rustflags: "-C linker=clang -C link-arg=-fuse-ld=mold"
+
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt update
+          sudo apt install $(cat .github/linux-deps.txt) git mold clang
+
+      - name: Install dependencies (Windows)
+        if: matrix.platform == 'windows'
+        run: |
+          vcpkg install pkgconf
+          vcpkg install librdkafka
+
+      - name: Rust Toolchain
+        uses: dtolnay/rust-toolchain@master # recommended when specifying toolchain
+        with:
+          toolchain: stable
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: debug-${{ matrix.platform }}
+          # PR caches can't be restored by other branches and evict main's
+          # caches from the 10 GB repository limit. PRs still restore from main.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - run: cargo version -v
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+        with:
+          tool: cargo-nextest
+
+      - name: Test
+        run: cargo nextest run --locked --workspace --all-targets
+

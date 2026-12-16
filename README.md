@@ -5,274 +5,78 @@
 [![Rust](https://img.shields.io/badge/Rust-1.92+-orange.svg)](https://www.rust-lang.org/tools/install)
 [![Downloads](https://img.shields.io/badge/Downloads-AppImage%2C%20RPM%2C%20DEB%2C%20Windows-blue)](https://github.com/miguelbaldi/krust/releases)
 
-A Kafka desktop client built with Rust, GTK4, and libadwaita.
-
-## Screenshot
-
-<div align="center">
-  <img src="https://placehold.co/800x500/1a1a2e/00ff88?text=KRust+Main+Window&font=roboto" alt="KRust Main Window" width="800">
-  <p style="font-size: 0.9em; color: #888;">Main window with connections, topics, and messages tabs</p>
-</div>
+A Kafka desktop client built with Rust and libcosmic.
 
 ## Features
 
-- **Message Caching**: Local SQLite caching for offline message access
-- **Message Sending**: Send messages to Kafka topics with keys and headers
-- **Message Searching**: Full-text search across cached messages
-- **Message Headers**: View and send message headers with payloads
-- **Topic Management**: Create, list, and manage Kafka topics
-- **Connection Management**: Multiple Kafka connections with SASL/PLAIN/SCRAM/GSSAPI support
-- **Cross-Platform**: Linux (AppImage, RPM, DEB) and Windows support
+- **Connections**: multiple Kafka connections with per-connection colors, SASL PLAINTEXT authentication, and configurable timeouts
+- **Topics**: browse, create, delete, and refresh topics, with favourites, live search filtering, and one tab per connection
+- **Messages**: fetch live from the broker or read from the local SQLite cache, with pagination, sorting, and search across values and headers
+- **Message viewer**: inspect values (JSON payloads are pretty-printed) and headers; copy or resend selections
+- **Sending**: send single or multiple messages with keys, headers, and partition choices
+- **Caching**: per-topic cache settings (fetch mode, page size), a cache manager with disk usage, and one-click cache cleanup
+- **Background tasks**: long-running operations report progress and can be cancelled from the task manager
+- **COSMIC integration**: single-instance, GPU-accelerated rendering, and portal-based file pickers
 
-## Quick Start
+## Data
 
-### Prerequisites
+Connections, topic caches, favourites, and settings live in `~/.local/share/KRust`, shared with KRust — existing data carries over.
 
-- Rust 1.92 or later
-- System dependencies (see below)
+## Keyboard shortcuts
 
-### Build and Run
-
-```bash
-cargo run
-```
-
-### Pre-built Binaries
-
-Download releases for your platform:
-
-- Linux: AppImage, RPM, DEB packages
-- Windows: Installer or portable ZIP
-- [Releases page](https://github.com/miguelbaldi/krust/releases)
+| Shortcut | Action |
+| -------- | ------ |
+| `Ctrl+E` | Settings |
+| `Ctrl+N` | Add connection |
+| `Ctrl+H` | About |
+| `Ctrl+M` | Cache manager |
+| `Ctrl+,` | Keyboard shortcuts |
+| `Ctrl+Q` | Quit |
 
 ## Installation
 
-### From Source
+A [justfile](./justfile) is included by default for the [casey/just][just] command runner.
 
-```bash
-# Install system dependencies
+- `just` builds the application with the default `just build-release` recipe
+- `just run` builds and runs the application
+- `just install` installs the project into the system
+- `just vendor` creates a vendored tarball
+- `just build-vendored` compiles with vendored dependencies from that tarball
+- `just check` runs clippy on the project to check for linter warnings
+- `just check-json` can be used by IDEs that support LSP
+- `just test` runs the project's tests
 
-# Arch Linux
-pacman -Syu gtk4 libadwaita gtksourceview5 libsasl openssl
+## Translators
 
-# Fedora
-dnf install cyrus-sasl-devel openssl-devel cmake glib2-devel gtk4-devel libadwaita-devel gtksourceview5-devel
+[Fluent][fluent] is used for localization of the software. Fluent's translation files are found in the [i18n directory](./i18n). New translations may copy the [English (en) localization](./i18n/en) of the project, rename `en` to the desired [ISO 639-1 language code][iso-codes], and then translations can be provided for each [message identifier][fluent-guide]. If no translation is necessary, the message may be omitted.
 
-# Ubuntu
-apt install libsasl2-2 libgtksourceview-5-0 libadwaita-1-0 libssl3t64
+## Packaging
 
-# Build and install
-cargo build --release
-sudo cp target/release/krust /usr/local/bin/
+If packaging for a Linux distribution, vendor dependencies locally with the `vendor` rule, and build with the vendored sources using the `build-vendored` rule. When installing files, use the `rootdir` and `prefix` variables to change installation paths.
+
+```sh
+just vendor
+just build-vendored
+just rootdir=debian/cosmic-krust prefix=/usr install
 ```
 
-### Using Docker
+It is recommended to build a source tarball with the vendored dependencies, which can typically be done by running `just vendor` on the host system before it enters the build environment.
 
-```bash
-docker compose up
-```
+## Developers
 
-## Usage
+Developers should install [rustup][rustup] and configure their editor to use [rust-analyzer][rust-analyzer].
 
-### Adding a Connection
-
-1. Click "Add connection" or use the menu
-2. Configure:
-   - Connection name
-   - Bootstrap servers
-   - Security type (plaintext or SASL)
-   - SASL mechanism, username, password
-   - Optional: color, timeout
-
-### Supported SASL Mechanisms
-
-- **PLAIN**: Simple username/password authentication
-- **SCRAM-SHA-256**: Salted Challenge Response Authentication
-- **SCRAM-SHA-512**: Stronger SCRAM variant
-- **GSSAPI**: Kerberos authentication (requires `cyrus-sasl-gssapi`)
-
-### Viewing Messages
-
-1. Select a connection
-2. Choose a topic
-3. Click on a partition
-4. View messages with headers, keys, and payloads
-5. Use search to filter messages
-
-### Caching Messages
-
-- Select fetch mode: All, Newest, Oldest, or From Timestamp
-- Messages are cached locally in SQLite
-- View cached messages offline
-- Cache settings are saved per topic
-
-### Sending Messages
-
-- Use the "Send" dialog
-- Select topic and partition
-- Enter message value
-- Optional: set message key and headers
-- Messages are sent asynchronously
-
-## Configuration
-
-### Settings
-
-- **Threads**: Number of worker threads for message caching (default: 4)
-- **Connection Timeout**: Default timeout for Kafka connections (default: 5s)
-- **Cache Directory**: Location for cached messages
-- **Timestamp Format**: Full timestamp with milliseconds option
-- **Message Sorting**: Sort by offset, partition, key, or timestamp
-- **Sort Order**: Ascending or descending
-
-### Environment Variables
-
-- `GSK_RENDERER`: Graphics renderer (default: "gl")
-
-### Keyboard Shortcuts
-
-- **Ctrl+Q**: Quit application
-- **Ctrl+E**: Edit settings
-- **Ctrl+N**: Add new connection
-- **Ctrl+H**: Show about dialog
-- **Ctrl+M**: Open cache manager
-- **Ctrl+,**: Show shortcuts help
-
-## Development
-
-### Building
-
-```bash
-# Debug build
-cargo run
-
-# Release build
-cargo build --release
-
-# Specific target
-cargo build --release --target x86_64-unknown-linux-musl
-```
-
-### Testing
-
-```bash
-# Run all tests
-cargo test
-
-# Run with test name filter
-cargo test test_name
-
-# Run tests with output
-cargo test -- --nocapture
-```
-
-### Code Quality
-
-```bash
-# Check code style
-cargo fmt --check
-
-# Run clippy linter
-cargo clippy -- -D warnings
-
-# Fix formatting
-cargo fmt
-```
-
-### Debugging
-
-```bash
-# Enable debug logging
-RUST_LOG=krust=debug cargo run
-
-# Enable trace logging
-RUST_LOG=krust=trace cargo run
-
-# View logs in real-time
-cargo run -- -v
-```
-
-## Troubleshooting
-
-### Connection Errors
-
-- **"Connection refused"**: Ensure Kafka broker is running and accessible
-- **"Authentication failed"**: Verify SASL credentials and mechanism
-- **"SSL handshake failed"**: Check SSL certificate validity
-
-### Cache Issues
-
-- **Corrupted cache**: Clear cache in Settings → Cache Manager
-- **Cache full**: Increase cache size or delete old messages
-
-### SASL Authentication
-
-- **"SASL authentication failed"**: Verify SASL mechanism matches broker configuration
-- **"GSSAPI error"**: Install `cyrus-sasl-gssapi` and configure Kerberos
-
-### Common Errors
-
-- **"Failed to initialize database"**: Check write permissions in data directory
-- **"Renderer not available"**: Set `GSK_RENDERER=gl` environment variable
-- **"No display found"**: Ensure X11/Wayland display is available
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                    Main Application                     │
-│  ┌─────────────┐ ┌──────────────┐ ┌─────────────────┐   │
-│  │ Connections │ │   Topics     │ │    Messages     │   │
-│  │             │ │              │ │                 │   │
-│  └─────────────┘ └──────────────┘ └─────────────────┘   │
-└─────────────────────────────────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────┐
-│                  Backend Layer                          │
-│  ┌─────────────┐ ┌──────────────┐ ┌─────────────────┐   │
-│  │ Repository  │ │   Kafka      │ │   Settings      │   │
-│  │ (SQLite)    │ │ (rdkafka)    │ │    (JSON)       │   │
-│  └─────────────┘ └──────────────┘ └─────────────────┘   │
-└─────────────────────────────────────────────────────────┘
-```
-
-## Technology Stack
-
-- **Language**: Rust 1.92+
-- **UI Framework**: GTK4 with libadwaita
-- **Reactive Framework**: Relm4
-- **Kafka Client**: rdkafka
-- **Database**: SQLite with rusqlite
-- **Encryption**: Argon2id for password hashing
-- **Async**: Tokio runtime
-- **Logging**: tracing/tree
+License headers are managed with `licensure` (see [.licensure.yml](./.licensure.yml)); run `licensure --check --project` to verify them.
 
 ## License
 
-This project is licensed under the GNU General Public License v3.0 or later.
+Cosmic Krust is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
 
-See [COPYING](COPYING) for details.
+See [COPYING](./COPYING) for the full license text.
 
-## Contributing
-
-Contributions are welcome! Please:
-
-1. Fork the repository
-2. Create a feature branch
-3. Write tests for your changes
-4. Submit a pull request
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed guidelines.
-
-## Acknowledgments
-
-- [GTK4](https://gtk.org/) - Widget toolkit
-- [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/) - Default GNOME theme
-- [Relm4](https://aaronerhardt.github.io/relm4-book/) - Reactive UI framework
-- [rdkafka](https://docs.rs/rdkafka/) - Rust Kafka client
-- [rusqlite](https://docs.rs/rusqlite/) - SQLite binding
-
----
-
-Copyright © 2024, Miguel A. Baldi Hörlle <miguel@baldi.dev>
+[fluent]: https://projectfluent.org/
+[fluent-guide]: https://projectfluent.org/fluent/guide/hello.html
+[iso-codes]: https://en.wikipedia.org/wiki/List_of_ISO_639-1_codes
+[just]: https://github.com/casey/just
+[rustup]: https://rustup.rs/
+[rust-analyzer]: https://rust-analyzer.github.io/

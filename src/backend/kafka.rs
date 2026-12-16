@@ -1,10 +1,6 @@
-// Copyright (C) 2024, 2026 Miguel A. Baldi Hörlle <miguel@baldi.dev>
-// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3.
-//
-// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
-//
+// Copyright (c) 2024, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
+// this source code is governed by the GPL-3.0 license that can be
+// found in the COPYING file.
 
 use futures::future;
 use rdkafka::admin::{AdminClient, AdminOptions, NewTopic, TopicReplication};
@@ -15,28 +11,30 @@ use rdkafka::consumer::{Consumer, ConsumerContext};
 use rdkafka::error::{KafkaError, KafkaResult};
 use rdkafka::message::{Header, Headers, OwnedHeaders};
 
-use rdkafka::producer::{BaseRecord, DeliveryResult, PARTITION_UA, Partitioner, Producer, ProducerContext, ThreadedProducer};
+use rand::Rng;
+use rdkafka::producer::{
+    BaseRecord, DeliveryResult, PARTITION_UA, Partitioner, Producer, ProducerContext,
+    ThreadedProducer,
+};
 use rdkafka::topic_partition_list::TopicPartitionList;
 use rdkafka::{Message, Offset};
-use rand::Rng;
 use tokio::select;
 use tokio::sync::mpsc::{self, Receiver, Sender};
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::AtomicIsize;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{debug, info, trace, warn};
 
-use crate::backend::repository::{KrustConnection, KrustHeader, KrustMessage, Partition};
-use crate::component::task_manager::{Task, TaskManagerMsg, TASK_MANAGER_BROKER};
-use crate::config::ExternalError;
-use crate::Settings;
-
+use super::config::ExternalError;
 use super::repository::{
-    FetchMode, KrustConnectionSecurityType, KrustTopic, KrustTopicCache, MessagesRepository,
+    FetchMode, KrustConnection, KrustConnectionSecurityType, KrustHeader, KrustMessage, KrustTopic,
+    KrustTopicCache, MessagesRepository, Partition,
 };
+use super::settings::Settings;
+use super::tasks::{Task, TaskEvent, emit, emit_progress_throttled};
 
 const GROUP_ID: &str = "krust-kafka-client";
 
@@ -163,7 +161,7 @@ impl ProducerContext<KeyPartitioner> for SendContext {
     }
 }
 
-#[derive(Debug, Clone, Default, strum::EnumString, strum::Display)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, strum::EnumString, strum::Display)]
 pub enum KafkaFetch {
     #[default]
     Newest,
@@ -257,7 +255,9 @@ impl KafkaBackend {
         .to_owned()
     }
     fn producer(&self) -> Result<ThreadedProducer<SendContext, KeyPartitioner>, KafkaError> {
-        let context = SendContext { partitioner: KeyPartitioner };
+        let context = SendContext {
+            partitioner: KeyPartitioner,
+        };
         self.create_config().create_with_context(context)
     }
     fn consumer<C, T>(&self, context: C) -> KafkaResult<T>
@@ -374,6 +374,7 @@ impl KafkaBackend {
 
         debug!("[send_messages] producer created");
         let total = messages.len();
+        let mut last_progress = f64::NEG_INFINITY;
         for (idx, message) in messages.iter().enumerate() {
             let mut kheaders = OwnedHeaders::new();
             for h in message.headers.clone().iter() {
@@ -398,7 +399,7 @@ impl KafkaBackend {
             trace!("Message sent, index {}", idx);
             if let Some(task) = &task {
                 let progress_step = ((idx + 1) as f64 * 1.0) / (total as f64 * 1.0);
-                TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), progress_step));
+                emit_progress_throttled(&task.id, progress_step, &mut last_progress);
             }
         }
         if total > 0 {
@@ -408,10 +409,13 @@ impl KafkaBackend {
                 warn!("[send_messages] waiting for delivery timed out: {}", error);
             }
         }
-        if total == 0 {
-            if let Some(task) = &task {
-                TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), 1.0));
-            }
+        if total == 0
+            && let Some(task) = &task
+        {
+            emit(TaskEvent::Progress {
+                id: task.id.clone(),
+                fraction: 1.0,
+            });
         }
     }
 
@@ -689,7 +693,7 @@ impl KafkaBackend {
             select! {
                 _ = writer_token.cancelled() => {
                     info!("writer-{}::request with task {:?} cancelled", writer_id.clone(), &writer_task);
-                    TASK_MANAGER_BROKER.send(TaskManagerMsg::RemoveTask(writer_task.clone()));
+                    emit(TaskEvent::RemoveTask { id: writer_task.id.clone() });
                     // The token was cancelled
                 }
                 _result = KafkaBackend::db_writer_worker(
@@ -703,7 +707,9 @@ impl KafkaBackend {
                 ) => {}
             }
         });
-        let timeout = self.timeout().clamp(Duration::from_secs(1), Duration::from_secs(10));
+        let timeout = self
+            .timeout()
+            .clamp(Duration::from_secs(1), Duration::from_secs(10));
         let mk_consumer = |worker_id: String| {
             let timeout = Arc::new(timeout);
             let consumer = consumer.clone();
@@ -716,7 +722,7 @@ impl KafkaBackend {
                 select! {
                     _ = token.cancelled() => {
                         info!("consumer-{}::request with task {:?} cancelled", worker_id.clone(), &consumer_task);
-                        TASK_MANAGER_BROKER.send(TaskManagerMsg::RemoveTask(consumer_task.clone()));
+                        emit(TaskEvent::RemoveTask { id: consumer_task.id.clone() });
                         // The token was cancelled
                     }
                     _result = KafkaBackend::consumer_worker(worker_id.clone(), timeout, tx, consumer, mcounter, total, last_offset_map) => {}
@@ -777,19 +783,18 @@ impl KafkaBackend {
     ) {
         info!("Starting writer-{} total[{}]", worker_id, total);
         let conn = repo.get_connection();
+        let mut last_progress = f64::NEG_INFINITY;
         // Start receiving messages
         while let Some(message) = rx.recv().await {
             trace!(
                 "writer-{}::message with offset {} trying to save",
-                worker_id,
-                &message.offset
+                worker_id, &message.offset
             );
             match repo.save_message(&conn, &message) {
                 Ok(_) => {
                     trace!(
                         "writer-{}::message with offset {} saved",
-                        worker_id,
-                        &message.offset
+                        worker_id, &message.offset
                     );
                 }
                 Err(err) => warn!(
@@ -802,7 +807,7 @@ impl KafkaBackend {
             let _previous_count = counter.fetch_add(1, Ordering::SeqCst);
             let current_count = counter.load(Ordering::SeqCst);
             let progress_step = ((current_count as f64) * 1.0) / ((total as f64) * 1.0);
-            TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), progress_step));
+            emit_progress_throttled(&task.id, progress_step, &mut last_progress);
             let current_offset = message.offset;
             let current_partition = message.partition.unwrap_or_default();
             let max_offset = *part_last_offset_map
@@ -810,12 +815,7 @@ impl KafkaBackend {
                 .expect("should have partition last offset");
             trace!(
                 "writer-{}::{}/{} [partition={}, offset={}, max_offset={}]",
-                worker_id,
-                current_count,
-                total,
-                current_partition,
-                current_offset,
-                max_offset
+                worker_id, current_count, total, current_partition, current_offset, max_offset
             );
         }
         info!("writer-{} finished", worker_id);
@@ -863,11 +863,13 @@ impl KafkaBackend {
                                     ""
                                 }
                             };
-                            trace!("message received: topic: {}, partition: {}, offset: {}, timestamp: {:?}",
+                            trace!(
+                                "message received: topic: {}, partition: {}, offset: {}, timestamp: {:?}",
                                 m.topic(),
                                 m.partition(),
                                 m.offset(),
-                                m.timestamp());
+                                m.timestamp()
+                            );
                             let headers = if let Some(headers) = m.headers() {
                                 let mut header_list: Vec<KrustHeader> = vec![];
                                 for header in headers.iter() {
@@ -927,12 +929,22 @@ impl KafkaBackend {
                             let global = mcounter.load(Ordering::SeqCst);
                             trace!(
                                 "consumer-{}::larger_offset::[partition={}, offset={}/{}, local={}, global={}]",
-                                worker_id, current_partition, current_offset, max_offset, local, global
+                                worker_id,
+                                current_partition,
+                                current_offset,
+                                max_offset,
+                                local,
+                                global
                             );
                             if global >= total {
                                 debug!(
                                     "consumer-{}::done(larger_offset)::[partition={}, offset={}/{}, local={}, global={}]",
-                                    worker_id, current_partition, current_offset, max_offset, local, global
+                                    worker_id,
+                                    current_partition,
+                                    current_offset,
+                                    max_offset,
+                                    local,
+                                    global
                                 );
                                 break;
                             }
@@ -961,7 +973,7 @@ impl KafkaBackend {
         let mut counter = 0;
 
         let topic = self
-            .topic_message_count(topic, fetch.clone(), max_messages, None)
+            .topic_message_count(topic, fetch, max_messages, None)
             .await;
         let total = topic.total.unwrap_or_default();
         let partitions = topic.partitions.clone();
@@ -985,6 +997,7 @@ impl KafkaBackend {
             .expect("Can't subscribe to partition list");
 
         let mut messages: Vec<KrustMessage> = Vec::with_capacity(total.cast_unsigned());
+        let mut last_progress = f64::NEG_INFINITY;
         while counter < total {
             match consumer.poll(Duration::from_secs(5)) {
                 None => warn!("Kafka timeout"),
@@ -1012,8 +1025,15 @@ impl KafkaBackend {
                                     ""
                                 }
                             };
-                            trace!("key: '{:?}', payload: '{}', topic: {}, partition: {}, offset: {}, timestamp: {:?}",
-                                key, payload, m.topic(), m.partition(), m.offset(), m.timestamp());
+                            trace!(
+                                "key: '{:?}', payload: '{}', topic: {}, partition: {}, offset: {}, timestamp: {:?}",
+                                key,
+                                payload,
+                                m.topic(),
+                                m.partition(),
+                                m.offset(),
+                                m.timestamp()
+                            );
                             let headers = if let Some(headers) = m.headers() {
                                 let mut header_list: Vec<KrustHeader> = vec![];
                                 for header in headers.iter() {
@@ -1041,8 +1061,7 @@ impl KafkaBackend {
                             messages.push(message);
                             counter += 1;
                             let progress_step = ((counter as f64) * 1.0) / ((total as f64) * 1.0);
-                            TASK_MANAGER_BROKER
-                                .send(TaskManagerMsg::Progress(task.clone(), progress_step));
+                            emit_progress_throttled(&task.id, progress_step, &mut last_progress);
                         }
                     }
                 },
@@ -1059,8 +1078,8 @@ impl KafkaBackend {
 
 #[cfg(test)]
 mod tests {
-    use super::{murmur2, KeyPartitioner};
-    use rdkafka::producer::{Partitioner, PARTITION_UA};
+    use super::{KeyPartitioner, murmur2};
+    use rdkafka::producer::{PARTITION_UA, Partitioner};
 
     #[test]
     fn murmur2_matches_kafka_test_vectors() {
@@ -1070,7 +1089,10 @@ mod tests {
             (b"foobar", -790_332_482),
             (b"a-little-bit-long-string", -985_981_536),
             (b"a-little-bit-longer-string", -1_486_304_829),
-            (b"lkjh234lh9fiuh90y23oiuhsafujhadof229phr9h19h89h8", -58_897_971),
+            (
+                b"lkjh234lh9fiuh90y23oiuhsafujhadof229phr9h19h89h8",
+                -58_897_971,
+            ),
             (b"abc", 479_470_107),
         ];
         for (input, expected) in cases {
@@ -1097,7 +1119,10 @@ mod tests {
         let first = partitioner.partition("topic", Some(b"mykey"), 4, |_| true);
         let second = partitioner.partition("topic", Some(b"mykey"), 4, |_| true);
         assert_eq!(first, second);
-        assert_eq!(first as usize, ((murmur2(b"mykey") & 0x7fff_ffff) % 4) as usize);
+        assert_eq!(
+            first as usize,
+            ((murmur2(b"mykey") & 0x7fff_ffff) % 4) as usize
+        );
     }
 
     #[test]
@@ -1109,7 +1134,13 @@ mod tests {
             assert_eq!(partitioner.partition("topic", Some(b""), 4, |i| i == 2), 2);
         }
         // No available partition, or no partitions → PARTITION_UA.
-        assert_eq!(partitioner.partition("topic", Some(b"k"), 4, |_| false), PARTITION_UA);
-        assert_eq!(partitioner.partition("topic", None, 0, |_| false), PARTITION_UA);
+        assert_eq!(
+            partitioner.partition("topic", Some(b"k"), 4, |_| false),
+            PARTITION_UA
+        );
+        assert_eq!(
+            partitioner.partition("topic", None, 0, |_| false),
+            PARTITION_UA
+        );
     }
 }

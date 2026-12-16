@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=KRust
+Comment=A Kafka desktop client built with Rust and libcosmic.
+Type=Application
+Keywords=Development;Kafka;
+Categories=Development;
+Exec=krust %U
+Icon=dev.baldi.KRust
+StartupWMClass=dev.baldi.KRust
+Terminal=false

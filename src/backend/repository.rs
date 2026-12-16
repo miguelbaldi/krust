@@ -1,10 +1,6 @@
-// Copyright (C) 2024, 2026 Miguel A. Baldi Hörlle <miguel@baldi.dev>
-// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3.
-//
-// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
-//
+// Copyright (c) 2024, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
+// this source code is governed by the GPL-3.0 license that can be
+// found in the COPYING file.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -13,20 +9,20 @@ use std::{fmt::Display, str::FromStr};
 
 use once_cell::sync::Lazy;
 use regex::Regex;
-use rusqlite::{named_params, params, Connection, Row};
-use rusqlite_migration::{Migrations, M};
+use rusqlite::{Connection, Row, named_params, params};
+use rusqlite_migration::{M, Migrations};
 use serde::{Deserialize, Serialize};
 use strum::EnumString;
 use tracing::*;
 
-use crate::component::task_manager::{Task, TaskManagerMsg, TASK_MANAGER_BROKER};
-use crate::config::{
-    backup_database, database_connection, database_connection_with_name,
-    database_connection_with_name_and_path, destroy_database, destroy_database_with_name,
-    ExternalError,
+use super::{
+    config::{
+        ExternalError, backup_database, database_connection, database_connection_with_name,
+        database_connection_with_name_and_path, destroy_database, destroy_database_with_name,
+    },
+    settings::Settings,
+    tasks::{Task, emit_progress_throttled},
 };
-
-use super::settings::Settings;
 
 #[allow(non_camel_case_types)]
 #[allow(clippy::upper_case_acronyms)]
@@ -49,6 +45,7 @@ pub struct KrustConnection {
     pub security_type: KrustConnectionSecurityType,
     pub sasl_mechanism: Option<String>,
     pub sasl_username: Option<String>,
+    /// Real SASL password, stored as-is in the legacy `saslPassword` column.
     pub sasl_password: Option<String>,
     pub color: Option<String>,
     pub timeout: Option<isize>,
@@ -283,12 +280,13 @@ impl MessagesRepository {
     ) -> Result<isize, ExternalError> {
         let conn = self.get_connection();
         let mut stmt_count = match search {
-            Some(_) => {
-                conn.prepare_cached(format!(
+            Some(_) => conn.prepare_cached(
+                format!(
                     "SELECT COUNT(1) FROM kr_message WHERE {}",
                     scope.sql_where_clause()
-                ).as_str())?
-            }
+                )
+                .as_str(),
+            )?,
             None => conn.prepare_cached("SELECT COUNT(1) FROM kr_message")?,
         };
         let params_with_search =
@@ -402,11 +400,12 @@ impl MessagesRepository {
                 row_to_model,
             )
             .map_err(ExternalError::DatabaseError)?;
+        let mut last_progress = f64::NEG_INFINITY;
         let mut messages = Vec::new();
         for row in rows {
             messages.push(row?);
             let progress_step = ((messages.len() as f64) * 1.0) / ((page_size as f64) * 1.0);
-            TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), progress_step));
+            emit_progress_throttled(&task.id, progress_step, &mut last_progress);
         }
         Ok(messages)
     }
@@ -530,8 +529,8 @@ impl Repository {
             let k_topics = backup_conn.find_topics_by_connection(konn.id.unwrap())?;
             for ktopic in k_topics {
                 let kt = new_repo.save_topic(kc.id.unwrap(), &ktopic)?;
-                if let Some(cached) = ktopic.cached {
-                    new_repo.save_topic_cache(kc.id.unwrap(), kt.name, &cached)?;
+                if let Some(cached) = &ktopic.cached {
+                    new_repo.save_topic_cache(kc.id.unwrap(), kt.name, cached)?;
                 }
             }
         }
@@ -823,24 +822,6 @@ impl Repository {
             ":last_updated": &last_updated,
             ":default_page_size": &default_page_size })
             .map(row_to_model)?
-            .map_err(ExternalError::DatabaseError)
-    }
-
-    pub fn delete_topic(
-        &mut self,
-        conn_id: isize,
-        topic: &KrustTopic,
-    ) -> Result<usize, ExternalError> {
-        let name = topic.name.clone();
-        let conn = database_connection_with_name(&self.database_name)?;
-        let mut stmt_by_id = conn.prepare_cached(
-            "DELETE FROM kr_topic
-            WHERE connection_id = :cid
-            AND name = :topic",
-        )?;
-
-        stmt_by_id
-            .execute(named_params! { ":cid": &conn_id, ":topic": &name.clone(),})
             .map_err(ExternalError::DatabaseError)
     }
 

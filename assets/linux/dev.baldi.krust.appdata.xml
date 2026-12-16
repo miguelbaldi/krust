@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+    <content_rating type="oars-1.1">
+        <content_attribute id="social-chat">moderate</content_attribute>
+    </content_rating>
+    <id>dev.baldi.krust</id>
+    <metadata_license>MIT</metadata_license>
+    <project_license>GPL-3.0-or-later</project_license>
+    <name>KRust</name>
+    <summary>A Kafka desktop client built with Rust and libcosmic</summary>
+    <description>
+        <p>
+            Cosmic Krust is a port of [KRust](https://github.com/miguelbaldi/krust) — the GTK4/libadwaita Kafka client 
+            — to the [libcosmic](https://github.com/pop-os/libcosmic) toolkit of the COSMIC desktop.
+        </p>
+    </description>
+    <launchable type="desktop-id">dev.baldi.krust.desktop</launchable>
+    <developer_name>Miguel A. Baldi Hörlle</developer_name>
+    <releases>
+        <release version="2026.10.1" date="2026-12-05">
+            <url type="details">https://github.com/squidowl/krust/releases/tag/2026.10.1</url>
+        </release>
+    </releases>
+</component>

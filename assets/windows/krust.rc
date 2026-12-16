@@ -1,0 +1,7 @@
+#define IDI_ICON 0x101
+
+IDI_ICON ICON "krust.ico"
+
+#define RT_MANIFEST 24
+
+1 RT_MANIFEST "krust.manifest"

@@ -1,22 +1,15 @@
-// Copyright (C) 2024, 2026 Miguel A. Baldi Hörlle <miguel@baldi.dev>
-// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3.
-//
-// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
-//
+// Copyright (c) 2024, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
+// this source code is governed by the GPL-3.0 license that can be
+// found in the COPYING file.
 
 use chrono::Utc;
 use tokio::select;
 use tracing::*;
 
-use crate::{
-    component::{
-        messages::messages_page::{MessagesPageMsg, MESSAGES_PAGE_BROKER},
-        task_manager::{Task, TaskManagerMsg, TASK_MANAGER_BROKER},
-    },
+use super::{
     config::ExternalError,
-    Repository,
+    repository::Repository,
+    tasks::{Task, TaskEvent, emit},
 };
 
 use super::{
@@ -54,6 +47,8 @@ pub struct MessagesRequest {
 
 #[derive(Debug, Clone)]
 pub struct MessagesResponse {
+    /// Set by the worker from the request; retained for krust parity.
+    #[allow(dead_code)]
     pub page_size: u16,
     pub total: isize,
     pub messages: Vec<KrustMessage>,
@@ -95,7 +90,7 @@ impl MessagesWorker {
                     Ok(r) => {
                         info!("topic cache destroyed: {}", r);
                         if request.refresh {
-                            MESSAGES_PAGE_BROKER.send(MessagesPageMsg::RefreshTopicTab {
+                            emit(TaskEvent::RefreshTopicTab {
                                 connection_id: conn_id,
                                 topic_name: topic.name.clone(),
                             });
@@ -135,7 +130,7 @@ impl MessagesWorker {
             select! {
                 _ = token.cancelled() => {
                     info!("request with task {:?} cancelled", &req.task);
-                    TASK_MANAGER_BROKER.send(TaskManagerMsg::RemoveTask(task.unwrap()));
+                    emit(TaskEvent::RemoveTask { id: task.unwrap().id });
                     // The token was cancelled
                     Ok(MessagesResponse {
                         total: 0,
@@ -271,7 +266,10 @@ impl MessagesWorker {
                 request.search_scope,
             )
             .unwrap();
-        TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), 1.0));
+        emit(TaskEvent::Progress {
+            id: task.id.clone(),
+            fraction: 1.0,
+        });
         Ok(MessagesResponse {
             total,
             messages,
@@ -287,18 +285,24 @@ impl MessagesWorker {
         let kafka = KafkaBackend::new(&request.connection);
         let topic = &request.topic.name;
         let task = request.task.clone().unwrap();
-        TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), 0.01));
+        emit(TaskEvent::Progress {
+            id: task.id.clone(),
+            fraction: 0.01,
+        });
         // Run async background task
         let messages = kafka
             .list_messages_for_topic(
                 task.clone(),
                 topic,
-                Some(request.fetch.clone()),
+                Some(request.fetch),
                 Some(request.max_messages),
             )
             .await?;
         if messages.is_empty() {
-            TASK_MANAGER_BROKER.send(TaskManagerMsg::Progress(task.clone(), 1.0));
+            emit(TaskEvent::Progress {
+                id: task.id.clone(),
+                fraction: 1.0,
+            });
         }
         Ok(MessagesResponse {
             total: messages.len().cast_signed(),

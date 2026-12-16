@@ -1,0 +1,16 @@
+build-essential
+pkg-config
+libdbus-1-dev
+libudev-dev
+libxkbcommon-dev
+libxkbcommon-x11-dev
+libfontconfig1-dev
+libasound2-dev
+libx11-xcb-dev
+
+just
+libexpat1-dev
+libfontconfig-dev
+libfreetype-dev
+pkgconf
+libsasl2-dev
