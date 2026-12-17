@@ -310,7 +310,8 @@ pub enum Message {
     /// The theme dropdown changed.
     SettingsTheme(usize),
     /// Debug helper: log the brightness of the theme libcosmic actually applied.
-    LogActiveTheme,
+    /// The flag marks the delayed readback (`true`) vs. the immediate one (`false`).
+    LogActiveTheme(bool),
     /// Open the native folder chooser to pick the cache directory.
     SettingsChooseCacheDir,
     /// The folder chooser returned the selected cache directory.
@@ -328,27 +329,33 @@ pub enum Message {
 /// which is desktop-name dependent (dark on anything but GNOME). Substitute
 /// the built-in palette when the result has the wrong brightness so a pinned
 /// Dark/Light choice always gets the requested one.
+///
+/// Pinned themes are wrapped in `ThemeType::Custom` instead of
+/// `ThemeType::System`: libcosmic re-applies the system theme to any
+/// `System` variant on every theme-config watcher emission, and the
+/// file-based watcher (used when no cosmic settings daemon is reachable,
+/// e.g. on Windows) emits an initial value on subscribe — dark with an
+/// empty cosmic-config store — which would silently revert the pinned
+/// choice. `Custom` is ignored by that apply path on every platform.
 pub fn theme_for(app_theme: AppTheme) -> cosmic::theme::Theme {
     let theme = match app_theme {
         AppTheme::Dark => {
-            let mut theme = cosmic::theme::system_dark();
-            if !theme.theme_type.is_dark() {
-                theme = cosmic::theme::Theme::system(Arc::new(
-                    cosmic::cosmic_theme::Theme::dark_default(),
-                ));
-            }
-            theme.theme_type.prefer_dark(Some(true));
-            theme
+            let theme = cosmic::theme::system_dark();
+            let cosmic = if theme.theme_type.is_dark() {
+                theme.cosmic().clone()
+            } else {
+                cosmic::cosmic_theme::Theme::dark_default()
+            };
+            cosmic::theme::Theme::custom(Arc::new(cosmic))
         }
         AppTheme::Light => {
-            let mut theme = cosmic::theme::system_light();
-            if theme.theme_type.is_dark() {
-                theme = cosmic::theme::Theme::system(Arc::new(
-                    cosmic::cosmic_theme::Theme::light_default(),
-                ));
-            }
-            theme.theme_type.prefer_dark(Some(false));
-            theme
+            let theme = cosmic::theme::system_light();
+            let cosmic = if theme.theme_type.is_dark() {
+                cosmic::cosmic_theme::Theme::light_default()
+            } else {
+                theme.cosmic().clone()
+            };
+            cosmic::theme::Theme::custom(Arc::new(cosmic))
         }
         AppTheme::System => cosmic::theme::system_preference(),
     };
@@ -1530,11 +1537,16 @@ impl cosmic::Application for AppModel {
                 info!(index, theme = ?self.settings.theme, "theme dropdown selection");
                 return Task::batch([
                     cosmic::command::set_theme(theme_for(self.settings.theme)),
-                    Task::done(Message::LogActiveTheme.into()),
+                    Task::done(Message::LogActiveTheme(false).into()),
+                    cosmic::task::future(async {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        Message::LogActiveTheme(true)
+                    }),
                 ]);
             }
-            Message::LogActiveTheme => {
+            Message::LogActiveTheme(delayed) => {
                 info!(
+                    delayed,
                     is_dark = cosmic::theme::is_dark(),
                     "theme readback: brightness libcosmic actually applied"
                 );
