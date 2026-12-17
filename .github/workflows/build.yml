@@ -1,6 +1,7 @@
 name: Build
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - "**.rs"
@@ -98,4 +99,3 @@ jobs:
 
       - name: Test
         run: cargo nextest run --locked --workspace --all-targets
-

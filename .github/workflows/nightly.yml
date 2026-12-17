@@ -1,6 +1,7 @@
 name: "Nightly Release"
 
 on:
+  workflow_dispatch:
   workflow_run:
     workflows:
       - Build
@@ -8,6 +9,7 @@ on:
       - completed
     branches:
       - main
+      - libcosmic
 
 # We must only run one release workflow at a time to prevent corrupting
 # our release artifacts.
