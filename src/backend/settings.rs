@@ -28,6 +28,16 @@ impl MessagesSortOrder {
     pub const VALUES: [Self; 3] = [Self::Default, Self::Ascending, Self::Descending];
 }
 
+/// UI theme preference.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum AppTheme {
+    /// Follow the desktop theme.
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
 /// Application global settings
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -39,6 +49,8 @@ pub struct Settings {
     pub messages_sort_column_order: String,
     pub threads_number: u8,
     pub default_connection_timeout: usize,
+    /// UI theme preference.
+    pub theme: AppTheme,
 }
 
 impl Settings {
@@ -96,6 +108,7 @@ impl Default for Settings {
             messages_sort_column_order: MessagesSortOrder::Default.to_string(),
             threads_number: 4,
             default_connection_timeout: 5,
+            theme: AppTheme::System,
         }
     }
 }

@@ -12,12 +12,29 @@ use cosmic::iced::{Alignment, Length};
 use cosmic::widget;
 
 use crate::app::Message;
-use crate::backend::settings::{MESSAGE_COLUMNS, MessagesSortOrder, Settings};
+use crate::backend::settings::{AppTheme, MESSAGE_COLUMNS, MessagesSortOrder, Settings};
 use crate::fl;
 
 /// Dialog element built from the current settings.
 pub fn view(settings: &Settings) -> Element<'_, Message> {
     let spacing = cosmic::theme::spacing();
+
+    // Theme (applies immediately; System follows the desktop).
+    let theme_index = match settings.theme {
+        AppTheme::System => 0,
+        AppTheme::Dark => 1,
+        AppTheme::Light => 2,
+    };
+    let theme_labels: Vec<String> = vec![fl!("match-desktop"), fl!("dark"), fl!("light")];
+    let theme = widget::row::with_capacity(2)
+        .spacing(spacing.space_s)
+        .align_y(Alignment::Center)
+        .push(widget::text(fl!("theme")).width(Length::Fill))
+        .push(widget::dropdown(
+            theme_labels,
+            Some(theme_index),
+            Message::SettingsTheme,
+        ));
 
     // Consumer threads (restart-required).
     let threads = widget::row::with_capacity(3)
@@ -116,8 +133,9 @@ pub fn view(settings: &Settings) -> Element<'_, Message> {
                 ),
         );
 
-    let controls = widget::column::with_capacity(6)
+    let controls = widget::column::with_capacity(7)
         .spacing(spacing.space_s)
+        .push(theme)
         .push(threads)
         .push(timeout)
         .push(full_timestamp)

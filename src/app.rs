@@ -3,6 +3,7 @@
 // found in the COPYING file.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::SinkExt;
@@ -28,7 +29,7 @@ use crate::backend::repository::{
     KrustConnection, KrustConnectionSecurityType, KrustHeader, KrustMessage, KrustTopic,
     KrustTopicCache, MessagesSearchOrder, Repository, SearchScope,
 };
-use crate::backend::settings::{MESSAGE_COLUMNS, MessagesSortOrder, Settings};
+use crate::backend::settings::{AppTheme, MESSAGE_COLUMNS, MessagesSortOrder, Settings};
 use crate::backend::tasks::Task as BackendTask;
 use crate::backend::tasks::{TASK_EVENTS, TaskEvent, TaskVariant, emit as emit_task};
 use crate::backend::worker::{
@@ -306,12 +307,49 @@ pub enum Message {
     SettingsSortColumn(usize),
     /// The sort order dropdown changed.
     SettingsSortOrder(usize),
+    /// The theme dropdown changed.
+    SettingsTheme(usize),
     /// Open the native folder chooser to pick the cache directory.
     SettingsChooseCacheDir,
     /// The folder chooser returned the selected cache directory.
     SettingsCacheDirChosen(Option<String>),
     /// Quit the application.
     Quit,
+}
+
+/// Map a persisted [`AppTheme`] preference to a libcosmic theme. Dark and
+/// Light pin the brightness while keeping the desktop accent color when
+/// cosmic theme data is available; System follows the desktop preference.
+///
+/// Outside COSMIC there is usually no cosmic theme data, and the
+/// `system_dark`/`system_light` helpers then fall back to `Theme::default()`,
+/// which is desktop-name dependent (dark on anything but GNOME). Substitute
+/// the built-in palette when the result has the wrong brightness so a pinned
+/// Dark/Light choice always gets the requested one.
+pub fn theme_for(app_theme: AppTheme) -> cosmic::theme::Theme {
+    match app_theme {
+        AppTheme::Dark => {
+            let mut theme = cosmic::theme::system_dark();
+            if !theme.theme_type.is_dark() {
+                theme = cosmic::theme::Theme::system(Arc::new(
+                    cosmic::cosmic_theme::Theme::dark_default(),
+                ));
+            }
+            theme.theme_type.prefer_dark(Some(true));
+            theme
+        }
+        AppTheme::Light => {
+            let mut theme = cosmic::theme::system_light();
+            if theme.theme_type.is_dark() {
+                theme = cosmic::theme::Theme::system(Arc::new(
+                    cosmic::cosmic_theme::Theme::light_default(),
+                ));
+            }
+            theme.theme_type.prefer_dark(Some(false));
+            theme
+        }
+        AppTheme::System => cosmic::theme::system_preference(),
+    }
 }
 
 /// Create a COSMIC application from the app model
@@ -1471,6 +1509,15 @@ impl cosmic::Application for AppModel {
                     self.settings.messages_sort_column_order = order.to_string();
                     let _ = self.settings.write();
                 }
+            }
+            Message::SettingsTheme(index) => {
+                self.settings.theme = match index {
+                    1 => AppTheme::Dark,
+                    2 => AppTheme::Light,
+                    _ => AppTheme::System,
+                };
+                let _ = self.settings.write();
+                return cosmic::command::set_theme(theme_for(self.settings.theme));
             }
             Message::SettingsChooseCacheDir => {
                 return cosmic::task::future(async move {

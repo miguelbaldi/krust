@@ -144,6 +144,10 @@ refresh-value = Refresh
 cache-settings-applied = Cache settings applied!
 
 ## Settings dialog
+theme = Theme
+match-desktop = Match desktop
+dark = Dark
+light = Light
 consumer-threads = Consumer threads
 threads-restart-note = Changes take effect after restarting
 connection-timeout = Connection timeout (seconds)

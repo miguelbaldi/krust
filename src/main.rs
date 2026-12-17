@@ -35,7 +35,10 @@ fn main() -> cosmic::iced::Result {
 
     // Window geometry persisted from the previous run.
     let state = backend::config::State::read().unwrap_or_default();
+    // Theme preference persisted from the previous run.
+    let persisted_settings = backend::settings::Settings::read().unwrap_or_default();
     let settings = cosmic::app::Settings::default()
+        .theme(app::theme_for(persisted_settings.theme))
         .size(cosmic::iced::Size::new(
             state.width as f32,
             state.height as f32,
