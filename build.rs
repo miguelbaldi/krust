@@ -20,4 +20,10 @@ fn main() {
     fs::create_dir_all(output).unwrap();
     fs::write(output.join("app.desktop"), desktop_entry).unwrap();
     fs::write(output.join("app.metainfo.xml"), metainfo).unwrap();
+
+    #[cfg(windows)]
+    {
+        let _ = embed_resource::compile("assets/windows/krust.rc", embed_resource::NONE);
+        windows_exe_info::versioninfo::link_cargo_env();
+    }
 }
