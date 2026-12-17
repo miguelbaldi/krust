@@ -2,6 +2,8 @@
 // this source code is governed by the GPL-3.0 license that can be
 // found in the COPYING file.
 
+#![windows_subsystem = "windows"]
+
 mod app;
 mod backend;
 mod i18n;
@@ -21,16 +23,11 @@ fn main() -> cosmic::iced::Result {
     // Enable localizations to be applied.
     i18n::init(&requested_languages);
 
-    // Trace our own crate; honor RUST_LOG for everything else. An empty
-    // EnvFilter denies everything when RUST_LOG is unset, so seed a default
-    // directive to keep our logs visible.
+    // Trace our own crate; honor RUST_LOG for everything else.
     let filter = filter::Targets::new().with_target("krust", Level::TRACE);
     tracing_subscriber::registry()
         .with(HierarchicalLayer::new(2))
-        .with(
-            EnvFilter::from_default_env()
-                .add_directive("krust=trace".parse().expect("valid directive")),
-        )
+        .with(EnvFilter::from_default_env())
         .with(filter)
         .init();
 

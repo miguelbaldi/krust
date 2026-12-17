@@ -309,9 +309,6 @@ pub enum Message {
     SettingsSortOrder(usize),
     /// The theme dropdown changed.
     SettingsTheme(usize),
-    /// Debug helper: log the brightness of the theme libcosmic actually applied.
-    /// The flag marks the delayed readback (`true`) vs. the immediate one (`false`).
-    LogActiveTheme(bool),
     /// Open the native folder chooser to pick the cache directory.
     SettingsChooseCacheDir,
     /// The folder chooser returned the selected cache directory.
@@ -338,7 +335,7 @@ pub enum Message {
 /// empty cosmic-config store — which would silently revert the pinned
 /// choice. `Custom` is ignored by that apply path on every platform.
 pub fn theme_for(app_theme: AppTheme) -> cosmic::theme::Theme {
-    let theme = match app_theme {
+    match app_theme {
         AppTheme::Dark => {
             let theme = cosmic::theme::system_dark();
             let cosmic = if theme.theme_type.is_dark() {
@@ -358,13 +355,7 @@ pub fn theme_for(app_theme: AppTheme) -> cosmic::theme::Theme {
             cosmic::theme::Theme::custom(Arc::new(cosmic))
         }
         AppTheme::System => cosmic::theme::system_preference(),
-    };
-    info!(
-        request = ?app_theme,
-        is_dark = theme.theme_type.is_dark(),
-        "theme_for resolved the UI theme"
-    );
-    theme
+    }
 }
 
 /// Create a COSMIC application from the app model
@@ -1531,25 +1522,8 @@ impl cosmic::Application for AppModel {
                     2 => AppTheme::Light,
                     _ => AppTheme::System,
                 };
-                if let Err(error) = self.settings.write() {
-                    error!(%error, "failed to persist the theme preference");
-                }
-                info!(index, theme = ?self.settings.theme, "theme dropdown selection");
-                return Task::batch([
-                    cosmic::command::set_theme(theme_for(self.settings.theme)),
-                    Task::done(Message::LogActiveTheme(false).into()),
-                    cosmic::task::future(async {
-                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                        Message::LogActiveTheme(true)
-                    }),
-                ]);
-            }
-            Message::LogActiveTheme(delayed) => {
-                info!(
-                    delayed,
-                    is_dark = cosmic::theme::is_dark(),
-                    "theme readback: brightness libcosmic actually applied"
-                );
+                let _ = self.settings.write();
+                return cosmic::command::set_theme(theme_for(self.settings.theme));
             }
             Message::SettingsChooseCacheDir => {
                 return cosmic::task::future(async move {
