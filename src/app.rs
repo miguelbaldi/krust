@@ -309,6 +309,8 @@ pub enum Message {
     SettingsSortOrder(usize),
     /// The theme dropdown changed.
     SettingsTheme(usize),
+    /// Debug helper: log the brightness of the theme libcosmic actually applied.
+    LogActiveTheme,
     /// Open the native folder chooser to pick the cache directory.
     SettingsChooseCacheDir,
     /// The folder chooser returned the selected cache directory.
@@ -327,7 +329,7 @@ pub enum Message {
 /// the built-in palette when the result has the wrong brightness so a pinned
 /// Dark/Light choice always gets the requested one.
 pub fn theme_for(app_theme: AppTheme) -> cosmic::theme::Theme {
-    match app_theme {
+    let theme = match app_theme {
         AppTheme::Dark => {
             let mut theme = cosmic::theme::system_dark();
             if !theme.theme_type.is_dark() {
@@ -349,7 +351,13 @@ pub fn theme_for(app_theme: AppTheme) -> cosmic::theme::Theme {
             theme
         }
         AppTheme::System => cosmic::theme::system_preference(),
-    }
+    };
+    info!(
+        request = ?app_theme,
+        is_dark = theme.theme_type.is_dark(),
+        "theme_for resolved the UI theme"
+    );
+    theme
 }
 
 /// Create a COSMIC application from the app model
@@ -1516,8 +1524,20 @@ impl cosmic::Application for AppModel {
                     2 => AppTheme::Light,
                     _ => AppTheme::System,
                 };
-                let _ = self.settings.write();
-                return cosmic::command::set_theme(theme_for(self.settings.theme));
+                if let Err(error) = self.settings.write() {
+                    error!(%error, "failed to persist the theme preference");
+                }
+                info!(index, theme = ?self.settings.theme, "theme dropdown selection");
+                return Task::batch([
+                    cosmic::command::set_theme(theme_for(self.settings.theme)),
+                    Task::done(Message::LogActiveTheme.into()),
+                ]);
+            }
+            Message::LogActiveTheme => {
+                info!(
+                    is_dark = cosmic::theme::is_dark(),
+                    "theme readback: brightness libcosmic actually applied"
+                );
             }
             Message::SettingsChooseCacheDir => {
                 return cosmic::task::future(async move {
