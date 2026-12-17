@@ -17,7 +17,6 @@ use cosmic::prelude::*;
 use cosmic::widget::Widget as _;
 use cosmic::widget::context_drawer;
 use cosmic::widget::menu::action::MenuAction as _;
-use cosmic::widget::menu::key_bind::Modifier;
 use cosmic::widget::{self, about::About, icon, menu, nav_bar, segmented_button, table};
 use cosmic_text::Edit as _;
 
@@ -37,6 +36,7 @@ use crate::backend::worker::{
     MessagesTotalCounterRequest, MessagesWorker,
 };
 use crate::fl;
+use crate::key_bind;
 use crate::ui::cache_manager_dialog::{self, CacheCategory, CacheManagerData, CacheManagerState};
 use crate::ui::cache_settings_dialog::{self, CacheSettingsForm, CacheSettingsFormMessage};
 use crate::ui::connection_dialog::{self, ConnectionForm, ConnectionFormMessage};
@@ -75,6 +75,9 @@ pub struct AppModel {
     nav: nav_bar::Model,
     /// Key bindings for the application's menu bar.
     key_binds: HashMap<menu::KeyBind, MenuAction>,
+    /// Last known keyboard modifiers, tracked globally (cosmic-files
+    /// pattern) so modifier-based row clicks resolve ctrl/shift selection.
+    modifiers: keyboard::Modifiers,
     /// Kafka connections known to the local database.
     connections: Vec<KrustConnection>,
     /// State of the add/edit connection dialog.
@@ -128,6 +131,9 @@ pub enum Message {
     TaskCancel { id: String },
     /// Expand or collapse the task list.
     ToggleTasks,
+    /// The keyboard modifiers changed; tracked globally so modifier-based
+    /// row clicks (ctrl/shift selection) can be resolved.
+    ModifiersChanged(keyboard::Modifiers),
     /// Hide the status banner after its linger timeout.
     StatusHideBanner,
     /// Open a dialog.
@@ -188,6 +194,8 @@ pub enum Message {
     MessagesTabClose(segmented_button::Entity),
     /// A messages table row was clicked.
     MessagesRowSelect(usize),
+    /// Select all visible messages rows (Ctrl+A).
+    MessagesSelectAll,
     /// A messages table category header was clicked.
     MessagesCategorySelect(MessageCategory),
     /// The messages table header was scrolled horizontally.
@@ -374,7 +382,8 @@ impl cosmic::Application for AppModel {
             context_page: ContextPage::default(),
             about,
             nav,
-            key_binds: app_key_binds(),
+            key_binds: key_bind::key_binds(),
+            modifiers: keyboard::Modifiers::empty(),
             connections,
             connection_form: ConnectionForm::new(None),
             connected: Vec::new(),
@@ -552,23 +561,36 @@ impl cosmic::Application for AppModel {
             )
         });
 
-        // Keyboard shortcuts from the menu key binds.
-        let keys = event::listen_with(|event, _status, _window_id| {
-            let Event::Keyboard(keyboard::Event::KeyPressed {
-                key,
-                modifiers,
-                physical_key,
-                ..
-            }) = event
-            else {
-                return None;
-            };
-
-            let key_binds = app_key_binds();
-            key_binds
-                .iter()
-                .find(|(key_bind, _)| key_bind.matches(modifiers, &key, Some(&physical_key)))
-                .map(|(_, action)| action.message())
+        // Keyboard shortcuts from the menu key binds, plus global modifier
+        // tracking so modifier-based row clicks (ctrl/shift selection) can
+        // be resolved; clicks themselves carry no modifiers.
+        let keys = event::listen_with(|event, status, _window_id| {
+            match event {
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key,
+                    modifiers,
+                    physical_key,
+                    ..
+                }) => {
+                    // Keys a focused widget handles (text inputs capture
+                    // them) must not also trigger app shortcuts.
+                    match status {
+                        event::Status::Captured => return None,
+                        event::Status::Ignored => {}
+                    }
+                    let key_binds = key_bind::key_binds();
+                    key_binds
+                        .iter()
+                        .find(|(key_bind, _)| {
+                            key_bind.matches(modifiers, &key, Some(&physical_key))
+                        })
+                        .map(|(_, action)| action.message())
+                }
+                Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                    Some(Message::ModifiersChanged(modifiers))
+                }
+                _ => None,
+            }
         });
 
         Subscription::batch(vec![tasks, keys])
@@ -622,6 +644,10 @@ impl cosmic::Application for AppModel {
 
             Message::ToggleTasks => {
                 self.show_tasks = !self.show_tasks;
+            }
+
+            Message::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers;
             }
 
             Message::StatusHideBanner => {
@@ -849,19 +875,54 @@ impl cosmic::Application for AppModel {
             }
 
             Message::MessagesRowSelect(index) => {
+                // Row clicks carry no modifiers; resolve them from the
+                // globally tracked keyboard state (cosmic-files pattern).
+                let ctrl = self.modifiers.control();
+                let shift = self.modifiers.shift();
                 if let Some(state) = self.active_messages_state_mut() {
-                    // Click-to-toggle multi-select; the clicked row shows in
-                    // the viewer while it stays selected.
-                    if let Some(position) = state.selected.iter().position(|&i| i == index) {
-                        state.selected.remove(position);
-                        state.viewer = None;
+                    if shift {
+                        // Range from the anchor to the clicked row. The anchor
+                        // survives, so repeated shift-clicks keep extending
+                        // from the original row.
+                        match state.select_anchor {
+                            Some(anchor) => {
+                                let (start, end) = (anchor.min(index), anchor.max(index));
+                                state.selected = (start..=end).collect();
+                            }
+                            None => {
+                                state.selected = vec![index];
+                                state.select_anchor = Some(index);
+                            }
+                        }
+                    } else if ctrl {
+                        // Toggle the row, keep the rest of the selection.
+                        if let Some(position) = state.selected.iter().position(|&i| i == index) {
+                            state.selected.remove(position);
+                        } else {
+                            state.selected.push(index);
+                        }
+                        state.select_anchor = Some(index);
                     } else {
-                        state.selected.push(index);
+                        // Plain click: only this row.
+                        state.selected = vec![index];
+                        state.select_anchor = Some(index);
+                    }
+                    // The clicked row shows in the viewer while it stays
+                    // selected.
+                    if state.selected.contains(&index) {
                         state.viewer = state.list_content.get(index).cloned();
                         if let Some(row) = state.viewer.as_ref() {
                             text_box::set_content(&state.viewer_editor, &row.message.value);
                         }
+                    } else {
+                        state.viewer = None;
                     }
+                }
+            }
+
+            Message::MessagesSelectAll => {
+                if let Some(state) = self.active_messages_state_mut() {
+                    state.selected = (0..state.list_content.len()).collect();
                 }
             }
 
@@ -2549,57 +2610,6 @@ fn remove_task_after_linger(id: String) -> Task<cosmic::Action<Message>> {
     })
 }
 
-/// The application's key bindings, shared by the menu bar and the keyboard
-/// subscription. Mirrors krust's accelerators.
-fn app_key_binds() -> HashMap<menu::KeyBind, MenuAction> {
-    let mut key_binds = HashMap::new();
-
-    key_binds.insert(
-        menu::KeyBind {
-            modifiers: vec![Modifier::Ctrl],
-            key: keyboard::Key::Character("e".into()),
-        },
-        MenuAction::Settings,
-    );
-    key_binds.insert(
-        menu::KeyBind {
-            modifiers: vec![Modifier::Ctrl],
-            key: keyboard::Key::Character("n".into()),
-        },
-        MenuAction::AddConnection,
-    );
-    key_binds.insert(
-        menu::KeyBind {
-            modifiers: vec![Modifier::Ctrl],
-            key: keyboard::Key::Character("h".into()),
-        },
-        MenuAction::About,
-    );
-    key_binds.insert(
-        menu::KeyBind {
-            modifiers: vec![Modifier::Ctrl],
-            key: keyboard::Key::Character("m".into()),
-        },
-        MenuAction::CacheManager,
-    );
-    key_binds.insert(
-        menu::KeyBind {
-            modifiers: vec![Modifier::Ctrl],
-            key: keyboard::Key::Character(",".into()),
-        },
-        MenuAction::Shortcuts,
-    );
-    key_binds.insert(
-        menu::KeyBind {
-            modifiers: vec![Modifier::Ctrl],
-            key: keyboard::Key::Character("q".into()),
-        },
-        MenuAction::Quit,
-    );
-
-    key_binds
-}
-
 /// The page to display in the application.
 #[derive(PartialEq, Eq)]
 pub enum Page {
@@ -2623,6 +2633,7 @@ pub enum MenuAction {
     CacheManager,
     Shortcuts,
     CopyViewerValue,
+    SelectAll,
     Quit,
 }
 
@@ -2639,6 +2650,7 @@ impl menu::action::MenuAction for MenuAction {
             MenuAction::CacheManager => Message::CacheManagerOpen,
             MenuAction::Shortcuts => Message::OpenDialog(DialogKind::Shortcuts),
             MenuAction::CopyViewerValue => Message::MessagesViewerCopyValue,
+            MenuAction::SelectAll => Message::MessagesSelectAll,
             MenuAction::Quit => Message::Quit,
         }
     }

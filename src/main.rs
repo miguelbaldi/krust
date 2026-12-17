@@ -7,6 +7,7 @@
 mod app;
 mod backend;
 mod i18n;
+mod key_bind;
 mod ui;
 
 use tracing::*;

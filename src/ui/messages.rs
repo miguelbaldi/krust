@@ -297,8 +297,12 @@ pub struct MessagesTabState {
     pub rows: Vec<MessageRow>,
     /// Virtualized list content: the visible, filtered and sorted rows.
     pub list_content: Content<MessageRow>,
-    /// Selected row indices into `list_content` (click-to-toggle multi-select).
+    /// Selected row indices into `list_content` (plain click replaces,
+    /// ctrl-click toggles, shift-click extends from [`Self::select_anchor`]).
     pub selected: Vec<usize>,
+    /// Anchor row for shift-click range selection: the last row clicked
+    /// without shift, or `None` when no anchor exists.
+    pub select_anchor: Option<usize>,
     /// Scrollable ids keeping the fixed header aligned with the body.
     pub scroll_table_id: widget::Id,
     pub scroll_header_id: widget::Id,
@@ -386,6 +390,7 @@ impl MessagesTabState {
             rows: Vec::new(),
             list_content: Content::new(),
             selected: Vec::new(),
+            select_anchor: None,
             scroll_table_id: widget::Id::unique(),
             scroll_header_id: widget::Id::unique(),
             sort: None,
@@ -414,6 +419,7 @@ impl MessagesTabState {
     pub fn rebuild(&mut self) {
         // Row indices are invalid once the content changes.
         self.selected.clear();
+        self.select_anchor = None;
         self.refresh_content();
     }
 
