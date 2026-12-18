@@ -4,306 +4,166 @@ outline: deep
 
 # Installation
 
-This guide covers installation of KRust on different platforms.
+This guide covers installation of KRust on supported platforms.
 
 ## System Requirements
 
-### Minimum Requirements
-
 - **Operating System**:
-  - Linux (x86_64, aarch64)
-  - Windows (x86_64, arm64)
-  - macOS (future releases)
-- **Rust** - For building from source
-- **Kafka broker** - For testing/development
+  - Linux (x86_64) — primary target, full support
+  - Windows (x86_64) — native installer
+  - macOS — planned for future releases; not packaged yet
+- **Rust 1.92 or later** — only for building from source
+- **A Kafka broker** — for testing/development
 
-### Dependencies
+## Pre-built Binaries (Nightly)
 
-#### Linux
-- `libcosmic` development libraries
-- `libssl-dev` - For SSL/TLS support
-- `cmake` - For building rdkafka
-- `gcc` or `clang` - For compilation
-
-#### Windows
-- Visual Studio 2019 or later (with C++ build tools)
-- Windows SDK
-
-## Installation Methods
-
-### 1. Pre-built Binary (Recommended)
-
-The easiest way to get started is using pre-built binaries.
-
-#### Linux (Debian/Ubuntu)
-
-```bash
-# Using the provided script
-curl -sS https://raw.githubusercontent.com/miguelbaldi/krust/main/fedora-dependencies.sh | bash
-
-# Download and install
-wget https://github.com/miguelbaldi/krust/releases/latest/download/krust-<version>.deb
-sudo dpkg -i krust-*.deb
-sudo apt-get install -f
-```
-
-#### Linux (RHEL/Fedora)
-
-```bash
-# Install dependencies
-sudo dnf install gcc cmake libssl-devel
-
-# Download and install
-wget https://github.com/miguelbaldi/krust/releases/latest/download/krust-<version>.rpm
-sudo rpm -ivh krust-*.rpm
-```
-
-#### Windows
-
-```powershell
-# Download from releases
-$downloadUrl = "https://github.com/miguelbaldi/krust/releases/latest/download/krust-<version>.zip"
-Invoke-WebRequest -Uri $downloadUrl -OutFile "krust.zip"
-
-# Extract and run
-Expand-Archive -Path krust.zip -DestinationPath .\krust
-.\krust\krust.exe
-```
-
-#### macOS
-
-```bash
-# Download from releases
-wget https://github.com/miguelbaldi/krust/releases/latest/download/krust-<version>.dmg
-
-# Mount and install
-hdiutil attach krust-*.dmg
-# Drag to Applications folder
-```
-
-### 2. Build from Source
-
-If you want to build KRust from source or need a custom build:
-
-#### Prerequisites
-
-**Linux:**
-```bash
-sudo apt-get install -y build-essential cmake libssl-dev pkg-config
-```
-
-**Windows:**
-```powershell
-# Install Visual Studio with C++ workload
-# Install Windows SDK
-```
-
-**macOS:**
-```bash
-brew install rust cmake
-```
-
-#### Build Steps
-
-1. **Clone the repository**
-```bash
-git clone https://github.com/miguelbaldi/krust.git
-cd krust
-```
-
-2. **Install dependencies**
-See platform-specific requirements above.
-
-3. **Build the project**
-```bash
-cargo build --release
-```
-
-4. **Run the application**
-```bash
-./target/release/krust
-```
-
-5. **Create a package (Linux)**
-```bash
-cargo install --path . --features packaging
-```
-
-6. **Create a package (Windows)**
-```bash
-cargo install --path . --features packaging
-```
-
-### 3. Docker
-
-KRust can also be run in a Docker container:
-
-```bash
-# Using the provided docker-compose
-docker-compose -f docker-compose.yml up -d
-
-# Or build and run manually
-docker build -t krust .
-docker run -d krust
-```
-
-## Platform-Specific Instructions
+Automated builds are published to the
+[GitHub Releases](https://github.com/miguelbaldi/krust/releases) page as the
+**Nightly** pre-release (tag `nightly`, updated on every push to the main branch).
+There are no stable versioned releases yet.
 
 ### Linux
 
-#### Flatpak
-```bash
-# Add Flatpak repository
-flatpak remote-add -f flathub https://flathub.org/repo/flathub.flatpakrepo
+Download the tarball for your architecture, extract it, and run the binary:
 
-# Install KRust
-flatpak install flathub com.miguelbaldi.KRust
-```
-
-#### Snap
 ```bash
-# Install from Snap store
-sudo snap install krust
+wget https://github.com/miguelbaldi/krust/releases/download/nightly/x86_64-nightly-x86_64-linux.tar.gz
+tar xzf x86_64-nightly-x86_64-linux.tar.gz
+./krust
 ```
 
 ### Windows
 
-#### MSI Installer
-Download the MSI installer from the [Releases page](https://github.com/miguelbaldi/krust/releases) and install.
+Download and run the installer:
 
-#### Portable Version
-Download the portable ZIP, extract, and run `krust.exe` directly.
-
-### macOS
-
-#### Homebrew
-```bash
-brew install krust
+```powershell
+Invoke-WebRequest -Uri "https://github.com/miguelbaldi/krust/releases/download/nightly/krust-nightly-installer.exe" -OutFile "krust-installer.exe"
+.\krust-installer.exe
 ```
 
-#### App Store
-Available on the Mac App Store for future releases.
+The installer is built with Inno Setup; launch KRust from the Start menu afterwards.
+
+## Build from Source
+
+If you want the latest code or a custom build:
+
+### Linux Dependencies
+
+KRust's UI (libcosmic) and the rdkafka bindings need the following system packages
+(the same list CI uses, see `.github/linux-deps.txt`):
+
+```bash
+sudo apt install -y \
+  build-essential pkg-config cmake pkgconf \
+  libdbus-1-dev libudev-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev \
+  libfontconfig-dev libfreetype-dev libexpat1-dev \
+  libasound2-dev libx11-xcb-dev \
+  libsasl2-dev
+```
+
+`cmake` is required because rdkafka builds librdkafka from source.
+
+### Windows Dependencies
+
+Building on Windows uses the MSYS2 MINGW64 environment (as CI does):
+
+```bash
+pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake \
+  mingw-w64-x86_64-perl mingw-w64-x86_64-openssl mingw-w64-x86_64-cyrus-sasl
+```
+
+### Build Steps
+
+The repository includes a [justfile](https://github.com/miguelbaldi/krust/blob/main/justfile)
+for the [just](https://github.com/casey/just) command runner:
+
+```bash
+git clone https://github.com/miguelbaldi/krust.git
+cd krust
+
+just build-release   # or: cargo build --release
+just run             # build and run the application
+```
+
+Useful recipes:
+
+| Recipe        | Action                          |
+| ------------- | ------------------------------- |
+| `just`        | Build the release binary        |
+| `just run`    | Build and run                   |
+| `just check`  | Clippy (linter warnings)        |
+| `just test`   | Run the test suite              |
+| `just install`| Install the project into the system |
+
+The first build takes a while: rdkafka compiles librdkafka from source via CMake.
+
+### Install to the System
+
+```bash
+just install
+```
+
+Packagers can override installation paths with the `rootdir` and `prefix`
+variables (see the repository README).
 
 ## Verification
 
-After installation, verify KRust is working:
+KRust is a GUI application without a `--version` command-line flag. To verify a
+source build, run it:
 
 ```bash
-# Check version
-krust --version
-
-# Or if installed via cargo
-cargo run --release
+./target/release/krust   # or: just run
 ```
 
-Expected output:
-```
-KRust version 0.1.0
-A Kafka desktop client built with Rust and libcosmic
-```
+The main window should open. Add a connection (`Ctrl+N`) and point it at a test
+broker to confirm end-to-end operation.
 
-## Troubleshooting
+## Where KRust Stores Data
 
-### Common Issues
+All application data lives in `~/.local/share/KRust`:
 
-#### "Connection refused"
-- Ensure the Kafka broker is running
-- Check the broker address and port
-- Verify network connectivity
-
-#### Build fails
-- Update Rust toolchain: `rustup update`
-- Install missing dependencies
-- Check system requirements
-
-#### UI issues
-- Ensure libcosmic libraries are installed
-- Check for GPU acceleration support
-- Restart the application
-
-### Getting Help
-
-- Check the [Issues](https://github.com/miguelbaldi/krust/issues) on GitHub
-- Review build logs for error details
-- Check system logs for runtime errors
+| Path                                | Contents                                      |
+| ----------------------------------- | --------------------------------------------- |
+| `application.db`                    | Connections, topics, and topic cache settings |
+| `cache/topic_<id>_<topic>.db`       | Per-topic cached messages (SQLite)            |
+| `settings.json`                     | User settings                                 |
+| `state.json`                        | Window state (size, maximized)                |
 
 ## Updating
 
-To update KRust:
+### Nightly Build
 
-### Manual Update
-```bash
-# Download latest release
-wget https://github.com/miguelbaldi/krust/releases/latest/download/krust-<version>.deb
-# Replace existing installation
-sudo dpkg -i krust-*.deb
-```
+Re-download the latest artifacts from the Nightly release, or update a source build:
 
-### Using Package Manager
-```bash
-# Debian/Ubuntu
-sudo apt-get update
-sudo apt-get upgrade krust
-
-# RHEL/Fedora
-sudo dnf update krust
-```
-
-### Git Update
 ```bash
 cd krust
 git pull
 cargo build --release
 ```
 
+### Source Builds
+
+Use `just vendor` + `just build-vendored` to compile with vendored dependencies
+(useful for reproducible/offline builds; see the repository README).
+
 ## Uninstallation
 
-### Linux (Debian/Ubuntu)
-```bash
-sudo apt-get remove krust
-sudo apt-get autoremove
-```
+1. Remove the binary, or uninstall via Windows Settings > Apps
+2. Optionally remove application data: `rm -rf ~/.local/share/KRust`
 
-### Linux (RHEL/Fedora)
-```bash
-sudo dnf remove krust
-```
+## Troubleshooting
 
-### Windows
-1. Uninstall from Settings > Apps
-2. Or delete the installation directory
+If something goes wrong during installation or first run, see the
+[Troubleshooting](/troubleshooting) guide.
 
-### macOS
-1. Remove from Applications folder
-2. Remove related files in ~/Library/Application Support
-
-## Development Build
-
-For developers who want to build with latest features:
-
-```bash
-# Clone repository
-git clone https://github.com/miguelbaldi/krust.git
-cd krust
-
-# Build with cargo
-cargo build --release
-
-# Run from source
-cargo run --release
-
-# Build with debug symbols
-cargo build
-```
+::: tip Tip
+After installation, open Settings (`Ctrl+E`) to configure your preferred theme,
+timestamp format, and defaults.
+:::
 
 ## Additional Resources
 
-- [Features](./features) - Learn about KRust capabilities
-- [Getting Started](./getting-started) - First steps guide
-- [API Documentation](./api-documentation) - Technical API reference
-
----
-
-<div class="tip">
-**Tip:** After installation, configure your preferred settings in the Settings dialog to customize the experience.
-</div>
+- [Features](/features) — learn about KRust capabilities
+- [Getting Started](/getting-started) — first steps guide
+- [API Documentation](/api-documentation) — technical API reference

@@ -11,8 +11,6 @@ on:
     branches:
       - "*"
     paths:
-      - ".github/workflows/*.yml"
-      - ".github/linux-deps.txt"
       - "**.rs"
       - "**/Cargo.toml"
       - "Cargo.lock"

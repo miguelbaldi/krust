@@ -4,11 +4,14 @@ outline: deep
 
 # Features
 
-This page covers all the features available in KRust.
+This page covers the features available in KRust.
 
 ## Overview
 
-KRust provides a comprehensive set of features for managing Apache Kafka clusters. From basic topic management to advanced monitoring and configuration, KRust has everything you need.
+KRust provides a comprehensive set of features for managing Apache Kafka clusters:
+connection management, topic browsing and administration, live message fetching with
+a local SQLite cache, a rich message viewer, and multi-message production with
+Kafka-standard partitioning.
 
 ## Connection Management
 
@@ -16,368 +19,187 @@ KRust provides a comprehensive set of features for managing Apache Kafka cluster
 
 KRust allows you to manage multiple Kafka cluster connections:
 
-1. Click "Add Connection" from the menu
+1. Press `Ctrl+N` (or use the menu) to open the **Add Connection** dialog
 2. Enter the broker address (e.g., `localhost:9092`)
-3. Configure authentication if required
+3. Choose the security type and configure SASL credentials if required
 4. Save the connection
 
 ### Connection Settings
 
 Each connection can have:
 
-- **Broker Address**: Kafka broker host and port
-- **SSL Configuration**: Enable/disable SSL/TLS
-- **Authentication**: SASL authentication settings
-- **Security Protocol**: PLAIN, SCRAM, GSSAPI, etc.
+- **Name and Broker Address**: unique name plus comma-separated broker list
+- **Security Type**: `PLAINTEXT` or `SASL_PLAINTEXT`
+- **SASL Credentials**: username and password for `SASL_PLAINTEXT`
+- **Color**: a per-connection color so clusters are distinguishable at a glance
+- **Timeout**: configurable connection timeout
+
+::: info Note
+SSL/TLS and SASL mechanisms beyond PLAIN (SCRAM, GSSAPI) are compiled into the
+rdkafka backend on Linux but are not yet configurable from the connection dialog.
+:::
 
 ### Multiple Connections
 
-You can switch between multiple connections:
-
-- Each connection is saved separately
-- Switch using the connection selector
-- No data is shared between connections
+- Each connection is saved separately in the local database
+- Each connection gets its own tab; no data is shared between connections
+- Connections are color-coded in the UI
 
 ## Topic Management
 
+### Browsing Topics
+
+- List all topics for a connection, with live search filtering
+- Mark topics as favourites
+- Refresh the topic list from the broker
+- One tab per connection
+
 ### Creating Topics
 
-Create new topics with customizable settings:
+Use the **Create Topic** dialog to specify:
 
-- **Topic Name**: Unique identifier
-- **Number of Partitions**: How many partitions (default: 1)
-- **Replication Factor**: Number of replicas
-- **Default Partition Size**: Size of each partition
-- **Retention**: Message retention settings
+- **Topic Name**: unique identifier
+- **Partition Count**: number of partitions
+- **Replica Count**: replication factor
 
-```rust
-// Example topic creation
-let topic = Topic {
-    name: "my-topic".to_string(),
-    num_partitions: 3,
-    replication_factor: 1,
-    config: HashMap::new(),
-};
-```
-
-### Topic Details
-
-View detailed information about topics:
-
-- **Partitions**: Number and status of partitions
-- **Replicas**: Current replica assignments
-- **Leader**: Current leader for each partition
-- **Under Replicas**: Replicas that are not in sync
-- **Configuration**: Topic-level settings
+Topics are created on the broker through the Kafka admin client.
 
 ### Deleting Topics
 
-Delete topics when no longer needed:
-
 1. Select the topic
-2. Click "Delete Topic"
-3. Confirm deletion
-
-### Topic Configuration
-
-Modify topic settings:
-
-- Change number of partitions
-- Adjust retention policies
-- Update replication settings
-- Modify compression settings
+2. Delete it from the topic actions
+3. Confirm — the topic and its cached messages are removed
 
 ## Message Management
 
+### Fetching Messages
+
+Messages can be obtained in two ways:
+
+- **Live**: fetched directly from the broker on demand
+- **Cached**: read from a local SQLite database, one database per topic
+
+Per-topic cache settings control:
+
+- **Fetch Mode**: All, Newest, Oldest, or From date/time
+- **Page Size**: default number of messages per page
+
 ### Viewing Messages
 
-Browse messages in topics:
+- **Pagination**: page through large topics
+- **Sorting**: configurable sort column and order
+- **Search**: find messages by value and/or headers
+- **Selection**: select rows and copy values (or all visible messages with `Ctrl+A`)
 
-- **Message List**: See all messages
-- **Message Details**: View individual message properties
-- **Search**: Find specific messages
-- **Filter**: Filter by key, value, timestamp
+### Message Viewer
 
-### Message Properties
+Inspect a selected message:
 
-Each message includes:
+- **Value**: pretty-printed when the payload is JSON
+- **Headers**: all message headers, key and value
+- **Copy or Resend**: copy the value to the clipboard, or resend the message
 
-- **Offset**: Position in the partition
-- **Timestamp**: When the message was produced
-- **Key**: Message key (if present)
-- **Value**: Message payload
-- **Headers**: Message headers
-- **Partition**: Partition ID
+### Sending Messages
 
-### Message Production
+The **Send** dialog supports:
 
-Send messages to topics:
+- **Single or multiple messages** in one operation
+- **Keys** per message
+- **Headers** per message
+- **Partition choice**: target an explicit partition, or leave it unset to use
+  Kafka-standard "by key" partitioning (murmur2 hashing, identical to the Kafka
+  client implementations)
 
-1. Select a topic
-2. Click "Send Message"
-3. Enter the message content
-4. Optionally add a key
-5. Click "Send"
+Sending runs as a background task with progress reporting.
 
-### Message Batching
+## Caching
 
-Send multiple messages at once:
+- **Per-topic cache settings**: fetch mode, page size, last-updated tracking
+- **Cache Manager** (`Ctrl+M`): disk usage per topic and one-click cleanup
+- Cached messages live in per-topic SQLite databases under the cache directory
+  (default `~/.local/share/KRust/cache`)
 
-- Use the batch send feature
-- Enter multiple messages
-- Send as a batch
+## Background Tasks
 
-## Consumer Groups
+Long-running operations (message fetches, sends) run as background tasks:
 
-### Consumer Group Overview
+- **Progress reporting**: throttled progress events keep the UI responsive
+- **Cancellation**: tasks carry a cancellation token and can be cancelled from the
+  task manager
+- **Task types**: message fetching and message sending
 
-Monitor consumer groups:
+## Appearance and Settings
 
-- **Group ID**: Unique identifier
-- **Members**: Current consumers in the group
-- **State**: Active, rebalancing, etc.
-- **Lag**: Unconsumed messages
+Open Settings (`Ctrl+E`) to configure:
 
-### Consumer Details
+- **Theme**: System, Dark, or Light
+- **Timestamps**: full timestamp format with milliseconds on/off
+- **Default sorting**: column and order for message lists
+- **Threads**: worker thread count
+- **Default connection timeout**
 
-View detailed consumer information:
-
-- **Assigned Partitions**: Partitions handled by each consumer
-- **Offset**: Current consumption position
-- **Lag**: Behind the latest offset
-- **Heartbeat**: Last activity time
-
-### Managing Consumers
-
-- View consumer assignments
-- Monitor consumer health
-- Check rebalance events
-
-## Cluster Information
-
-### Broker Information
-
-View details about Kafka brokers:
-
-- **Broker ID**: Unique broker identifier
-- **Host**: Broker hostname
-- **Port**: Broker port
-- **Rack**: Broker rack (if configured)
-
-### Cluster Metadata
-
-Get cluster-wide information:
-
-- **Total Brokers**: Number of brokers
-- **Topics**: Number of topics
-- **Partitions**: Total partitions
-- **Consumer Groups**: Number of groups
-
-### Cluster Health
-
-Monitor cluster status:
-
-- **Under Replicas**: Replicas that are not in sync
-- **Offline Partitions**: Partitions with no leader
-- **Controller**: Current controller broker
-
-## Message Viewer
-
-### Text Box
-
-The message viewer provides:
-
-- **Syntax Highlighting**: Color-coded message content
-- **Line Numbers**: For easy navigation
-- **Search**: Find text within messages
-- **Copy**: Copy message content
-
-### Features
-
-- Multi-line editing
-- Rich text formatting
-- Real-time validation
-- Error highlighting
-
-## Task Management
-
-### Background Tasks
-
-Monitor background operations:
-
-- **Task List**: All running tasks
-- **Status**: Progress and completion
-- **Logs**: Task execution logs
-
-### Task Types
-
-- Message production
-- Topic creation
-- Consumer group operations
-- Configuration changes
-
-## Settings
-
-### Connection Settings
-
-Configure connection parameters:
-
-- Broker address
-- SSL settings
-- Authentication
-- Security protocol
-
-### Application Settings
-
-Customize KRust behavior:
-
-- **Language**: Interface language
-- **Theme**: Light/dark mode
-- **Font**: Font family and size
-- **Window Size**: Default window dimensions
-
-### Preferences
-
-Save your preferences:
-
-- Connection defaults
-- UI settings
-- Keyboard shortcuts
-- Message display options
-
-## Keyboard Shortcuts
-
-KRust includes comprehensive keyboard shortcuts:
-
-| Shortcut | Action |
-|----------|--------|
-| `Ctrl+N` | New message |
-| `Ctrl+S` | Send message |
-| `Ctrl+F` | Search messages |
-| `Ctrl+D` | Delete topic |
-| `Ctrl+T` | Create topic |
-| `Ctrl+I` | Show information |
-| `Ctrl+P` | Show preferences |
-| `Ctrl+R` | Refresh |
-| `Ctrl+Z` | Undo |
-| `Ctrl+Y` | Redo |
-| `Ctrl+V` | Paste |
-| `Ctrl+C` | Copy |
-| `Ctrl+X` | Cut |
-
-## Performance
-
-### Optimizations
-
-- **Asynchronous I/O**: Non-blocking Kafka operations
-- **Connection Pooling**: Efficient connection management
-- **Caching**: Local data caching for faster access
-- **Batch Operations**: Efficient bulk operations
-
-### Resource Usage
-
-- **Memory**: Optimized for large clusters
-- **CPU**: Efficient background processing
-- **Network**: Minimal overhead
-
-## Security
-
-### Authentication
-
-- **SASL**: Support for various SASL mechanisms
-- **SSL/TLS**: Encrypted connections
-- **GSSAPI**: Kerberos authentication
-
-### Data Protection
-
-- **Local Storage**: Encrypted local cache
-- **Connection Security**: TLS/SSL for brokers
-- **User Credentials**: Secure credential storage
+Settings persist to `~/.local/share/KRust/settings.json`.
 
 ## Internationalization
 
-### Multi-Language Support
+KRust uses [Fluent](https://projectfluent.org/) for localization via `i18n-embed`:
 
-KRust supports multiple languages:
+- English is shipped today
+- New translations can copy the `en` localization in the repository's `i18n`
+  directory and provide translations for the project's message identifiers
+  (see the repository README, "Translators")
 
-- English
-- Portuguese
-- Spanish
-- French
-- German
-- And more...
+## Keyboard Shortcuts
 
-### Language Switching
+| Shortcut  | Action              |
+| --------- | ------------------- |
+| `Ctrl+E`  | Settings            |
+| `Ctrl+N`  | Add connection      |
+| `Ctrl+H`  | About               |
+| `Ctrl+M`  | Cache manager       |
+| `Ctrl+,`  | Keyboard shortcuts  |
+| `Ctrl+A`  | Select all messages |
+| `Ctrl+Q`  | Quit                |
 
-- Change language in Settings
-- System language detection
-- Manual language selection
+`Ctrl+,` opens the in-app shortcuts dialog with the full list.
 
 ## Platform Support
 
 ### Linux
 
-- Full libcosmic integration
-- Native file dialogs
-- GPU acceleration
-- Wayland support
+- Full support; the primary development target
+- GPU-accelerated rendering via wgpu
+- Portal-based (xdg-desktop-portal) file pickers
+- Single-instance application behavior
 
 ### Windows
 
-- Native dialogs
-- Full functionality
-- Modern UI
+- Native installer (Inno Setup), built by CI
+- Native file dialogs
 
 ### macOS
 
-- Planned for future releases
-- Native integration
+- Planned for future releases; not packaged yet
 
-## API Integration
+## Planned Features
 
-### Rust API
+Not implemented yet, but desired directions:
 
-The underlying Rust API provides:
-
-- **Repository**: Data access layer
-- **Kafka**: Kafka protocol implementation
-- **UI**: User interface components
-- **Worker**: Background task management
-
-### Integration Examples
-
-```rust
-// List all connections
-let connections = repository.list_all_connections().unwrap();
-
-// Get broker information
-let brokers = repository.list_all_brokers().unwrap();
-
-// Create a topic
-repository.create_topic(&topic_config).unwrap();
-
-// List messages
-let messages = repository.list_messages(&topic_name).unwrap();
-```
-
-## Future Features
-
-Planned features for future releases:
-
-- [ ] Advanced topic configuration
+- [ ] SSL/TLS and extended SASL (SCRAM, GSSAPI) options in the connection dialog
 - [ ] ACL management
 - [ ] Schema Registry integration
-- [ ] MirrorMaker support
-- [ ] Connect plugins
+- [ ] macOS packaging
 - [ ] Real-time notifications
 - [ ] Dashboard analytics
 
 ## Conclusion
 
-KRust provides a comprehensive set of features for managing Kafka clusters. Whether you're a developer, operations engineer, or data engineer, KRust has the tools you need to work efficiently with Kafka.
+KRust provides the tools you need to work efficiently with Kafka: fast topic
+browsing, flexible message fetching with a local cache, a capable message viewer,
+and reliable multi-message production.
 
 For more information, see:
 
-- [Installation](./installation)
-- [Getting Started](./getting-started)
-- [API Documentation](./api-documentation)
+- [Installation](/installation)
+- [Getting Started](/getting-started)
+- [API Documentation](/api-documentation)

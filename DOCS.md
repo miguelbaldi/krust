@@ -25,44 +25,45 @@ KRust documentation is built with Vitepress and provides comprehensive guides fo
 3. **installation.md**
    - System requirements
    - Installation methods:
-     - Pre-built binaries (Linux, Windows, macOS)
-     - Building from source
-     - Docker
-   - Platform-specific instructions
-   - Verification steps
-   - Troubleshooting
+     - Nightly pre-built binaries (Linux tarball, Windows installer)
+     - Building from source (justfile, system dependencies)
+   - Data location and verification
+   - Updating and uninstallation
 
 4. **features.md**
    - Connection management
    - Topic management
-   - Message management
-   - Consumer groups
-   - Cluster information
+   - Message management (live fetch and SQLite cache)
    - Message viewer
-   - Task management
-   - Settings
+   - Sending messages (keys, headers, by-key partitioning)
+   - Caching and the cache manager
+   - Background tasks
+   - Appearance and settings
+   - Internationalization
    - Keyboard shortcuts
-   - Performance and security
+   - Platform support and planned features
 
 5. **api-documentation.md**
-   - Repository module
-   - Kafka module
-   - Configuration module
-   - UI module
-   - Task management
-   - Error types
+   - Module map and storage layout
+   - Repository (application.db)
+   - MessagesRepository (per-topic message databases)
+   - Data structures
+   - KafkaBackend
+   - Settings and State
+   - ExternalError
+   - Background tasks
    - Database schema
-   - Usage examples
+   - Usage examples and testing
 
 6. **troubleshooting.md**
    - Connection issues
    - UI issues
+   - Cache and data issues
    - Performance issues
-   - Data issues
-   - Platform-specific issues
-   - Configuration issues
-   - Debugging tips
-   - Common error messages
+   - Data locations and inspection
+   - Debug logging (RUST_LOG)
+   - Platform-specific notes
+   - Common error messages and maintenance
 
 7. **contributing.md**
    - Ways to contribute
@@ -83,8 +84,11 @@ docs/
 ├── api-documentation.md  # API reference
 ├── troubleshooting.md    # Troubleshooting
 ├── contributing.md       # Contributing guide
-└── images/
-    └── icon.png          # Project logo
+├── public/
+│   └── images/
+│       └── icon.png      # Project logo
+└── .vitepress/
+    └── (config, theme)
 ```
 
 ## Vitepress Configuration
@@ -93,7 +97,7 @@ Located at `docs/.vitepress/config.mts`:
 
 - **Title**: KRust
 - **Description**: A Kafka desktop client built with Rust and libcosmic
-- **Theme**: Catppuccin (Latte for light, Mocha for dark)
+- **Theme**: Catppuccin Mocha (mauve accent), applied in `.vitepress/theme/index.ts`
 - **Navigation**: English menu with 7 sections
 - **Sidebar**: Organized into 3 groups (Getting Started, Features, Support)
 - **Search**: Local search enabled

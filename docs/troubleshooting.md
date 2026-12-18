@@ -12,292 +12,220 @@ This guide helps you solve common issues with KRust.
 
 **Symptoms:** Cannot connect to Kafka broker.
 
-**Possible Causes:**
+**Possible causes:**
+
 - Kafka broker is not running
 - Wrong broker address or port
 - Network connectivity issues
-- Firewall blocking connection
+- Firewall blocking the connection
 
 **Solutions:**
-1. Verify Kafka is running: `kafka-server-start.sh`
-2. Check broker address: `localhost:9092` or your broker's address
-3. Test connectivity: `telnet localhost 9092`
+
+1. Verify the broker is running (e.g., `kafka-server-start.sh` or your container)
+2. Check the broker address: `localhost:9092` or your broker's address
+3. Test connectivity: `nc -zv localhost 9092`
 4. Check firewall settings
-5. Verify network configuration
-
-### "SSL certificate verification failed"
-
-**Symptoms:** SSL/TLS connection errors.
-
-**Solutions:**
-1. Enable "SSL" in connection settings
-2. Add CA certificates to trust store
-3. Use "Disable SSL verification" if self-signed certificates
-4. Check certificate validity dates
 
 ### "SASL authentication failed"
 
-**Symptoms:** Authentication errors with SASL.
+**Symptoms:** Authentication errors when using `SASL_PLAINTEXT`.
 
 **Solutions:**
-1. Verify SASL mechanism (PLAIN, SCRAM, etc.)
-2. Check username and password
-3. Ensure broker supports the SASL mechanism
-4. Verify network connectivity to broker
+
+1. Verify the username and password in the connection settings
+2. Ensure the broker allows the PLAIN SASL mechanism
+3. Check that the security type is set to `SASL_PLAINTEXT` (not `PLAINTEXT`)
+
+### Broker requires SSL/TLS, SCRAM, or GSSAPI
+
+KRust's connection dialog currently offers only **PLAINTEXT** and
+**SASL_PLAINTEXT**. SSL/TLS and the other SASL mechanisms are compiled into the
+rdkafka backend on Linux but are not yet configurable from the UI. If your broker
+requires them, it cannot be connected yet — see
+[Planned Features](/features#planned-features).
 
 ## UI Issues
 
-### "Application crashes on startup"
-
-**Symptoms:** KRust crashes when launching.
+### Application crashes on startup
 
 **Solutions:**
-1. Check for missing dependencies
-2. Update to latest version
-3. Rebuild from source if binary
-4. Check system logs for errors
 
-### "UI not rendering properly"
+1. Check that the system dependencies are installed (see
+   [Installation](/installation#linux-dependencies))
+2. Update graphics drivers — KRust renders with wgpu (GPU acceleration)
+3. Try the other display server: Wayland vs X11
+4. Run from a terminal to see error output
 
-**Symptoms:** Missing icons, broken layout, etc.
+### UI not rendering properly
 
-**Solutions:**
-1. Verify libcosmic installation
-2. Check GPU acceleration settings
-3. Update graphics drivers
-4. Try with Wayland vs X11
-
-### "Messages not displaying"
-
-**Symptoms:** Empty message view or errors.
+**Symptoms:** Missing icons, broken layout, blank windows.
 
 **Solutions:**
-1. Check topic has messages
-2. Verify connection is active
-3. Clear topic cache
-4. Check message retention settings
 
-## Performance Issues
+1. Update graphics drivers
+2. Check GPU acceleration support (`wgpu` needs a working Vulkan/GL backend)
+3. Try Wayland vs X11
+4. Check compositor settings
 
-### "Slow message loading"
-
-**Symptoms:** Long delays when loading messages.
+### Messages not displaying
 
 **Solutions:**
-1. Reduce page size in settings
-2. Clear local cache
-3. Check network bandwidth
-4. Verify broker performance
 
-### "High memory usage"
+1. Check the topic actually has messages
+2. Verify the connection is active and the broker is reachable
+3. Check the topic's fetch mode and page size in the cache settings
+4. Clear the topic cache (Cache Manager, `Ctrl+M`) and fetch again
 
-**Symptoms:** KRust uses excessive memory.
+## Cache and Data Issues
 
-**Solutions:**
-1. Close unnecessary connections
-2. Clear message cache
-3. Restart application
-4. Check system memory
+### Cache takes too much disk space
 
-## Data Issues
+Open the **Cache Manager** (`Ctrl+M`) to see per-topic disk usage and clean up
+caches. Cached messages live in per-topic SQLite databases under
+`~/.local/share/KRust/cache`.
 
-### "Corrupted database"
+### Corrupted database
 
 **Symptoms:** Errors when loading saved data.
 
 **Solutions:**
-1. Backup current data
-2. Reset database via Settings
-3. Reconnect to topics
-4. Clear application data
 
-### "Missing topics"
+1. For `application.db`, KRust automatically backs up and rebuilds the database
+   when a migration fails — restart the app and it should recover
+2. For a per-topic message database, delete the offending
+   `topic_<connection_id>_<topic>.db` file and re-fetch the topic
+3. Back up `~/.local/share/KRust` before manual surgery
 
-**Symptoms:** Topics not showing after connection.
+### Missing topics
 
 **Solutions:**
-1. Refresh connection
-2. Reconnect to broker
-3. Clear topic cache
-4. Verify topic exists on broker
 
-## Platform-Specific Issues
+1. Refresh the topic list from the broker
+2. Verify you are on the correct connection tab — topics belong to a connection
+3. Check the live search filter is not hiding the topic
+
+## Performance Issues
+
+### Slow message loading
+
+**Solutions:**
+
+1. Reduce the page size in the topic's cache settings
+2. Read from the local cache instead of fetching live
+3. Check network bandwidth and broker performance
+4. Increase the worker thread count in Settings (`Ctrl+E`)
+
+### High memory usage
+
+**Solutions:**
+
+1. Close unneeded connection tabs
+2. Clear message caches (Cache Manager, `Ctrl+M`)
+3. Restart the application
+
+## Data Locations and Inspection
+
+All data lives in `~/.local/share/KRust`:
+
+```bash
+# Application database: connections, topics, cache settings
+sqlite3 ~/.local/share/KRust/application.db ".tables"
+# kr_connection  kr_topic  kr_topic_cache
+
+# Inspect connections
+sqlite3 ~/.local/share/KRust/application.db \
+  "SELECT id, name, brokersList, securityType FROM kr_connection;"
+
+# Per-topic cached messages (cache directory)
+sqlite3 ~/.local/share/KRust/cache/topic_1_my-topic.db \
+  "SELECT partition, offset, key FROM kr_message LIMIT 10;"
+```
+
+Settings are in `~/.local/share/KRust/settings.json`; window geometry in
+`state.json`.
+
+## Debug Logging
+
+KRust uses `tracing` with an env-filter: set `RUST_LOG` to control verbosity.
+Logs go to stderr, so run KRust from a terminal to see them:
+
+```bash
+# Everything
+RUST_LOG=debug krust
+
+# Just KRust's own code
+RUST_LOG=krust=debug krust
+```
+
+On Windows (PowerShell):
+
+```powershell
+$env:RUST_LOG = "debug"
+.\krust.exe
+```
+
+## Platform-Specific Notes
 
 ### Linux
 
-#### "Wayland compatibility issues"
-
-**Solutions:**
-1. Try X11 instead of Wayland
-2. Update libcosmic
-3. Check compositor settings
-
-#### "Flatpak permission errors"
-
-**Solutions:**
-1. Grant file system permissions
-2. Update Flatpak runtime
-3. Reinstall Flatpak package
+- **Wayland/X11 issues**: try the other display server; update graphics drivers
+- **File pickers**: KRust uses xdg-desktop-portal on Linux; a portal backend
+  (e.g., xdg-desktop-portal-gtk or -kde) must be installed
 
 ### Windows
 
-#### "Visual Studio dependency errors"
-
-**Solutions:**
-1. Install Visual Studio with C++ workload
-2. Update Windows SDK
-3. Rebuild from source
-
-#### "Antivirus blocking"
-
-**Solutions:**
-1. Add KRust to exclusions
-2. Check Windows Defender settings
-3. Verify digital signature
+- **Installer**: use the Inno Setup installer from the Nightly release
+- **Antivirus blocking**: add KRust to your exclusions if the binary is flagged
 
 ### macOS
 
-#### "App not opening"
-
-**Solutions:**
-1. Quit and relaunch
-2. Check Gatekeeper settings
-3. Reinstall application
-4. Update to latest version
-
-## Configuration Issues
-
-### "Settings not saving"
-
-**Symptoms:** Settings reset after restart.
-
-**Solutions:**
-1. Verify cache directory permissions
-2. Check disk space
-3. Reset settings
-4. Check file system integrity
-
-### "Language not changing"
-
-**Symptoms:** UI remains in original language.
-
-**Solutions:**
-1. Restart application
-2. Clear language cache
-3. Verify system language
-4. Reset settings
-
-## Debugging Tips
-
-### Enable Verbose Logging
-
-```bash
-# Linux
-KRUST_LOG=debug krust
-
-# Windows
-set KRUST_LOG=debug
-krust.exe
-
-# macOS
-KRUST_LOG=debug krust
-```
-
-### Check Logs
-
-```bash
-# Find log files
-find ~/.config/krust -name "*.log"
-
-# Check application logs
-journalctl -u krust  # Systemd
-```
-
-### Test Connection
-
-```bash
-# Test Kafka connectivity
-kafka-topics --bootstrap-server localhost:9092 --describe
-
-# Test broker health
-nc -zv localhost 9092
-```
-
-### Database Inspection
-
-```bash
-# Check database
-sqlite3 ~/.config/krust/connections.db ".schema"
-
-# View data
-sqlite3 ~/.config/krust/connections.db "SELECT * FROM connections;"
-```
+KRust is not packaged for macOS yet; builds are planned for a future release.
 
 ## Getting Help
 
 If you cannot resolve an issue:
 
 1. **Check existing issues**: [GitHub Issues](https://github.com/miguelbaldi/krust/issues)
-2. **Search documentation**: Look for similar problems
-3. **Enable debug logging**: Collect logs for analysis
-4. **Report the issue**: Provide detailed error information
-5. **Join community**: Ask for help in community channels
+2. **Search this documentation** for similar problems
+3. **Enable debug logging** and collect the output for analysis
+4. **Report the issue** with detailed error information, your OS, and KRust version
 
 ## Common Error Messages
 
-| Error | Meaning | Solution |
-|-------|---------|----------|
-| "Connection refused" | Broker not reachable | Check broker status |
-| "SSL handshake failed" | SSL/TLS issue | Verify certificates |
-| "SASL authentication failed" | Auth credentials | Check username/password |
-| "Database error" | Data corruption | Reset database |
-| "Topic not found" | Topic doesn't exist | Verify topic name |
-| "Partition not found" | Partition issue | Check partition count |
-| "Message not found" | No messages | Check retention |
+| Error                    | Meaning               | Solution                          |
+| ------------------------ | --------------------- | --------------------------------- |
+| "Connection refused"     | Broker not reachable  | Check broker status and address   |
+| "SASL authentication failed" | Bad credentials   | Check username/password           |
+| Database error           | Corrupted data        | Restart (auto-recovery) or reset  |
+| "Topic not found"        | Topic doesn't exist   | Verify the name; refresh topics   |
+| Delivery timeout on send | Broker unreachable    | Check connectivity; see logs      |
 
 ## Maintenance
 
 ### Regular Maintenance
 
-1. **Clear cache periodically**
-2. **Update to latest version**
-3. **Review settings**
-4. **Backup important data**
+1. Clear caches periodically (Cache Manager, `Ctrl+M`)
+2. Update to the latest nightly (re-download or rebuild)
+3. Review settings
 
-### Database Maintenance
+### Backup
 
-```bash
-# Backup database
-cp ~/.config/krust/connections.db ~/krust-backup.db
-
-# Clear all caches
-rm -rf ~/.config/krust/*
-```
-
-### Application Updates
+Back up everything by copying the application data directory:
 
 ```bash
-# Check for updates
-krust --version
-
-# Update from releases
-# Download latest release and replace
-
-# Update via package manager
-sudo apt-get update
-sudo apt-get upgrade krust
+cp -r ~/.local/share/KRust ~/krust-backup
 ```
 
-## Prevention
+### Updates
 
-- Keep KRust updated
-- Regularly clear cache
-- Use stable Kafka versions
-- Backup important data
-- Test configurations before use
+```bash
+# Nightly: re-download from the release page, or update a source build
+cd krust
+git pull
+cargo build --release
+```
 
----
-
-<div class="tip">
-**Tip:** Enable debug logging when reporting issues to help developers diagnose problems faster.
-</div>
+::: tip
+Keep a backup of `~/.local/share/KRust` before major version jumps or database
+surgery.
+:::

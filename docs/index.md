@@ -1,25 +1,24 @@
 ---
-home: true
 layout: home
 hero:
   name: "KRust"
   text: "Kafka Desktop Client"
   tagline: "A modern, high-performance Kafka client built with Rust and libcosmic"
-  image: ./images/icon.png
+  image: /images/icon.png
   imageAlt: "KRust logo"
 features:
   - title: "Built with Rust"
     details: "Leveraging Rust for memory safety, performance, and reliability in a desktop application."
   - title: "libcosmic UI Framework"
-    details: "Native, GPU-accelerated interface using the libcosmic framework for a modern experience."
-  - title: "Full Kafka Support"
-    details: "Complete Kafka protocol implementation with support for topics, messages, consumers, and producers."
-  - title: "Multi-Language"
-    details: "Internationalization support with i18n for global accessibility."
-  - title: "RFD Dialogs"
-    details: "Native file dialogs on Linux, Windows, and macOS using the Rust File Dialogs crate."
+    details: "GPU-accelerated interface (wgpu rendering) with a native look on the COSMIC desktop and beyond."
+  - title: "Kafka Support"
+    details: "Topic and message operations backed by rdkafka (librdkafka): live fetching, producing, and local caching."
+  - title: "Localization Ready"
+    details: "Fluent-based internationalization via i18n-embed. English today — translations are welcome."
+  - title: "Native File Dialogs"
+    details: "File pickers through the rfd crate: xdg-portal on Linux, native dialogs on Windows and macOS."
   - title: "Single Instance"
-    details: "Automatic instance management to prevent multiple instances from running simultaneously."
+    details: "Automatic instance management prevents multiple copies of KRust from running simultaneously."
 actions:
   - text: 'Get Started'
     link: /getting-started/
@@ -32,83 +31,57 @@ actions:
     theme: secondary
 ---
 
-<div class="features">
-  <h2>Why KRust?</h2>
-  <p>
-    KRust is a modern Kafka client designed for developers and operations teams who need
-    a reliable, performant, and feature-rich tool for managing Kafka clusters.
-  </p>
-  <p>
-    Built with <strong>Rust</strong> and the <strong>libcosmic</strong> framework,
-    KRust combines the safety and performance of Rust with a beautiful, native user interface.
-  </p>
-  <p>
-    Whether you're managing production Kafka clusters, developing with Kafka, or learning,
-    KRust provides the tools you need to work efficiently.
-  </p>
-</div>
+## Why KRust?
 
-<div class="features">
-  <h2>Key Features</h2>
-  <ul>
-    <li><strong>Topic Management</strong> - Create, delete, and configure Kafka topics</li>
-    <li><strong>Message Viewing</strong> - Browse messages with syntax highlighting</li>
-    <li><strong>Message Production</strong> - Send messages to Kafka topics</li>
-    <li><strong>Consumer Groups</strong> - Monitor and manage consumer groups</li>
-    <li><strong>Cluster Information</strong> - View broker details and cluster status</li>
-    <li><strong>Task Management</strong> - Monitor background tasks and operations</li>
-    <li><strong>Settings</strong> - Configure connection parameters and preferences</li>
-    <li><strong>Multi-Language</strong> - Support for multiple languages</li>
-  </ul>
-</div>
+KRust is a modern Kafka client designed for developers and operations teams who need
+a reliable, performant, and feature-rich tool for managing Kafka clusters.
 
-<div class="features">
-  <h2>Technical Details</h2>
-  <p>
-    KRust is built with:
-  </p>
-  <ul>
-    <li><strong>Rust</strong> - For memory safety and performance</li>
-    <li><strong>libcosmic</strong> - For the native UI framework</li>
-    <li><strong>rdkafka</strong> - For Kafka protocol implementation</li>
-    <li><strong>Rusqlite</strong> - For local data persistence</li>
-    <li><strong>libcosmic-text</strong> - For syntax highlighting</li>
-  </ul>
-</div>
+Built with **Rust** and the **libcosmic** framework, KRust combines the safety and
+performance of Rust with a clean, GPU-accelerated user interface.
 
-<div class="features">
-  <h2>Platform Support</h2>
-  <p>
-    KRust is designed to work on multiple platforms:
-  </p>
-  <ul>
-    <li><strong>Linux</strong> - Full support with libcosmic integration</li>
-    <li><strong>Windows</strong> - Native dialogs and full functionality</li>
-    <li><strong>macOS</strong> - Planned for future releases</li>
-  </ul>
-</div>
+Whether you're managing production Kafka clusters, developing with Kafka, or learning,
+KRust provides the tools you need to work efficiently.
 
----
+## Key Features
 
-<div class="features">
-  <h2>Getting Started</h2>
-  <p>
-    To start using KRust, first install it on your system. See the
-    <a href="/installation/">Installation</a> guide for detailed instructions.
-  </p>
-  <p>
-    Once installed, launch KRust from your system menu or command line.
-  </p>
-  <p>
-    Connect to a Kafka cluster and start exploring your topics and messages.
-  </p>
-</div>
+- **Connections** — multiple Kafka connections with per-connection colors, SASL PLAINTEXT authentication, and configurable timeouts
+- **Topics** — browse, create, delete, and refresh topics, with favourites, live search filtering, and one tab per connection
+- **Messages** — fetch live from the broker or read from the local SQLite cache, with pagination, sorting, and search across values and headers
+- **Message viewer** — inspect values (JSON payloads are pretty-printed) and headers; copy or resend selections
+- **Sending** — send single or multiple messages with keys, headers, and partition choices
+- **Caching** — per-topic cache settings (fetch mode, page size), a cache manager with disk usage, and one-click cache cleanup
+- **Background tasks** — long-running operations report progress and can be cancelled from the task manager
 
-<div class="features">
-  <h2>Documentation</h2>
-  <p>
-    This documentation covers all aspects of KRust. Navigate to the
-    <a href="/features/">Features</a> page to learn more about capabilities,
-    or visit the <a href="/installation/">Installation</a> guide to set up KRust.
-  </p>
-</div>
+## Technical Details
+
+KRust is built with:
+
+- **Rust** — for memory safety and performance
+- **libcosmic** — the UI framework, with GPU-accelerated wgpu rendering
+- **rdkafka** — Kafka protocol implementation (librdkafka bindings)
+- **rusqlite** — local SQLite cache for connections, topics, and messages
+- **cosmic-text + syntect** — syntax-highlighted text rendering
+- **tokio** — async runtime for Kafka I/O and background tasks
+- **Fluent (i18n-embed)** — localization
+
+## Platform Support
+
+KRust is designed to work on multiple platforms:
+
+- **Linux** — full support; the primary target, with automated Linux builds
+- **Windows** — native installer built and published by CI
+- **macOS** — planned for future releases; not packaged yet
+
+## Getting Started
+
+To start using KRust, first install it on your system. See the
+[Installation](/installation) guide for detailed instructions.
+
+Once installed, launch KRust from your system menu or command line,
+connect to a Kafka cluster, and start exploring your topics and messages.
+
+## Documentation
+
+This documentation covers all aspects of KRust. Navigate to the
+[Features](/features) page to learn more about capabilities,
+or visit the [Installation](/installation) guide to set up KRust.

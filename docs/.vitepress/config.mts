@@ -4,14 +4,11 @@ import { defineConfig } from "vitepress";
 export default defineConfig({
   title: "KRust",
   description: "A Kafka desktop client built with Rust and libcosmic.",
-  root: "./",
+  base: process.env.DOCS_BASE ?? "/",
+  //base: '/krust/',
   cleanUrls: true,
-  titleTemplate: "{name} – {title}",
-  lastUpdated: "last updated",
-  lastUpdatedPosition: "right",
-  social: {
-    github: "https://github.com/miguelbaldi/krust",
-  },
+  lastUpdated: true,
+  lastUpdatedText: "Last updated",
   themeConfig: {
     nav: [
       { text: "Home", link: "/" },
@@ -51,5 +48,6 @@ export default defineConfig({
     search: {
       provider: "local",
     },
+    socialLinks: [{ icon: "github", link: "https://github.com/miguelbaldi/krust" }],
   },
 });
