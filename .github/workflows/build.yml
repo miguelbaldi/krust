@@ -91,11 +91,11 @@ jobs:
       - run: cargo version -v
 
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --profile ci --workspace --all-targets -- -D warnings
 
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
           tool: cargo-nextest
 
       - name: Test
-        run: cargo nextest run --locked --workspace --all-targets
+        run: cargo nextest run --locked --profile ci --cargo-profile ci --workspace --all-targets
