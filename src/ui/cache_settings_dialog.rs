@@ -167,8 +167,14 @@ fn icon_button(name: &str, tooltip: String, on_press: Message) -> Element<'_, Me
     .into()
 }
 
+/// Fraction of the main-window width the cache-settings dialog occupies.
+const WIDTH_RATIO: f32 = 0.55;
+
 /// Dialog element built from the current form state.
-pub fn view(form: &CacheSettingsForm) -> Element<'_, Message> {
+///
+/// `window_width` is the current main-window width in pixels; the dialog
+/// takes [`WIDTH_RATIO`] of it and re-lays out as the window resizes.
+pub fn view(form: &CacheSettingsForm, window_width: f32) -> Element<'_, Message> {
     let spacing = cosmic::theme::spacing();
 
     // --- Status group -----------------------------------------------------
@@ -314,6 +320,7 @@ pub fn view(form: &CacheSettingsForm) -> Element<'_, Message> {
 
     widget::dialog()
         .title(fl!("cache"))
+        .width(Length::Fixed((window_width * WIDTH_RATIO).round()))
         .control(controls)
         .secondary_action(widget::button::text(fl!("cancel")).on_press(Message::CloseDialog))
         .into()

@@ -225,8 +225,14 @@ pub fn build_messages(form: &SendForm) -> Vec<KrustMessage> {
     }
 }
 
+/// Fraction of the main-window width the send-messages dialog occupies.
+const WIDTH_RATIO: f32 = 0.6;
+
 /// Dialog element built from the current form state.
-pub fn view(form: &SendForm) -> Element<'_, Message> {
+///
+/// `window_width` is the current main-window width in pixels; the dialog
+/// takes [`WIDTH_RATIO`] of it and re-lays out as the window resizes.
+pub fn view(form: &SendForm, window_width: f32) -> Element<'_, Message> {
     let spacing = cosmic::theme::spacing();
 
     let partition = widget::row::with_capacity(2)
@@ -354,6 +360,7 @@ pub fn view(form: &SendForm) -> Element<'_, Message> {
 
     widget::dialog()
         .title(fl!("add-messages"))
+        .width(Length::Fixed((window_width * WIDTH_RATIO).round()))
         .control(controls)
         .primary_action(
             widget::button::destructive(fl!("send"))

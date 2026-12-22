@@ -6,7 +6,7 @@
 //! krust's create topic dialog.
 
 use cosmic::Element;
-use cosmic::iced::Alignment;
+use cosmic::iced::{Alignment, Length};
 use cosmic::widget;
 
 use crate::app::Message;
@@ -60,8 +60,14 @@ pub enum CreateTopicFormMessage {
     Create,
 }
 
+/// Fraction of the main-window width the create-topic dialog occupies.
+const WIDTH_RATIO: f32 = 0.4;
+
 /// Dialog element built from the current form state.
-pub fn view(form: &CreateTopicForm) -> Element<'_, Message> {
+///
+/// `window_width` is the current main-window width in pixels; the dialog
+/// takes [`WIDTH_RATIO`] of it and re-lays out as the window resizes.
+pub fn view(form: &CreateTopicForm, window_width: f32) -> Element<'_, Message> {
     let spacing = cosmic::theme::spacing();
 
     let controls = widget::column::with_capacity(3)
@@ -103,6 +109,7 @@ pub fn view(form: &CreateTopicForm) -> Element<'_, Message> {
 
     widget::dialog()
         .title(fl!("create-topic"))
+        .width(Length::Fixed((window_width * WIDTH_RATIO).round()))
         .control(controls)
         .primary_action(
             widget::button::suggested(fl!("create"))

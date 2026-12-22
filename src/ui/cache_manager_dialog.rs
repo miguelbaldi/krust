@@ -188,8 +188,14 @@ pub fn load(cache_dir: &str) -> CacheManagerData {
     data
 }
 
+/// Fraction of the main-window width the cache manager dialog occupies.
+const WIDTH_RATIO: f32 = 0.6;
+
 /// Build the cache manager dialog content.
-pub fn view(state: &CacheManagerState) -> Element<'_, Message> {
+///
+/// `window_width` is the current main-window width in pixels; the dialog
+/// takes [`WIDTH_RATIO`] of it and re-lays out as the window resizes.
+pub fn view(state: &CacheManagerState, window_width: f32) -> Element<'_, Message> {
     let spacing = cosmic::theme::spacing();
 
     // Fraction of the cache filesystem in use, and how much of it is cache.
@@ -273,6 +279,7 @@ pub fn view(state: &CacheManagerState) -> Element<'_, Message> {
 
     widget::dialog()
         .title(fl!("cache-manager"))
+        .width(Length::Fixed((window_width * WIDTH_RATIO).round()))
         .control(controls)
         .primary_action(widget::button::suggested(fl!("ok")).on_press(Message::CloseDialog))
         .into()

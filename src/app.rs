@@ -527,24 +527,32 @@ impl cosmic::Application for AppModel {
     fn dialog(&self) -> Option<Element<'_, Self::Message>> {
         match &self.dialog {
             Some(DialogKind::AddConnection { .. }) => {
-                Some(connection_dialog::view(&self.connection_form))
+                Some(connection_dialog::view(&self.connection_form, self.window_size.0))
             }
             Some(DialogKind::CreateTopic) => {
-                Some(create_topic_dialog::view(&self.create_topic_form))
+                Some(create_topic_dialog::view(&self.create_topic_form, self.window_size.0))
             }
             Some(DialogKind::SendMessages) => {
-                self.send_form.as_ref().map(|form| send_dialog::view(form))
+                self.send_form
+                    .as_ref()
+                    .map(|form| send_dialog::view(form, self.window_size.0))
             }
             Some(DialogKind::CacheSettings) => self
                 .cache_settings_form
                 .as_ref()
-                .map(|form| cache_settings_dialog::view(form)),
-            Some(DialogKind::Settings) => Some(settings_dialog::view(&self.settings)),
+                .map(|form| cache_settings_dialog::view(form, self.window_size.0)),
+            Some(DialogKind::Settings) => {
+                Some(settings_dialog::view(&self.settings, self.window_size.0))
+            }
             Some(DialogKind::CacheManager) => self
                 .cache_manager
                 .as_ref()
-                .map(|state| cache_manager_dialog::view(state)),
-            Some(kind) => Some(crate::ui::dialogs::element(kind, &self.key_binds)),
+                .map(|state| cache_manager_dialog::view(state, self.window_size.0)),
+            Some(kind) => Some(crate::ui::dialogs::element(
+                kind,
+                &self.key_binds,
+                self.window_size.0,
+            )),
             None => None,
         }
     }

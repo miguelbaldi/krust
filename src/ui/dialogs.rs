@@ -59,10 +59,21 @@ pub enum ConfirmAction {
     },
 }
 
+/// Fraction of the main-window width the keyboard-shortcuts dialog occupies.
+const SHORTCUTS_WIDTH_RATIO: f32 = 0.45;
+/// Fraction of the main-window width the error dialog occupies.
+const ERROR_WIDTH_RATIO: f32 = 0.35;
+/// Fraction of the main-window width the confirmation dialog occupies.
+const CONFIRM_WIDTH_RATIO: f32 = 0.35;
+
 /// Build the dialog element for the given kind.
+///
+/// `window_width` is the current main-window width in pixels; each dialog
+/// kind takes its own fraction of it and re-lays out as the window resizes.
 pub fn element<'a>(
     kind: &'a DialogKind,
     key_binds: &'a HashMap<menu::KeyBind, MenuAction>,
+    window_width: f32,
 ) -> Element<'a, Message> {
     let spacing = cosmic::theme::spacing();
 
@@ -81,12 +92,14 @@ pub fn element<'a>(
             }
             widget::dialog()
                 .title(fl!("keyboard"))
+                .width(Length::Fixed((window_width * SHORTCUTS_WIDTH_RATIO).round()))
                 .control(rows)
                 .primary_action(ok_button())
                 .into()
         }
         DialogKind::Error(text) => widget::dialog()
             .title(fl!("error"))
+            .width(Length::Fixed((window_width * ERROR_WIDTH_RATIO).round()))
             .body(text.clone())
             .icon(icon::from_name("dialog-error-symbolic").size(64))
             .primary_action(ok_button())
@@ -97,6 +110,7 @@ pub fn element<'a>(
             action,
         } => widget::dialog()
             .title(title.clone())
+            .width(Length::Fixed((window_width * CONFIRM_WIDTH_RATIO).round()))
             .body(body.clone())
             .icon(icon::from_name("dialog-warning-symbolic").size(64))
             .primary_action(

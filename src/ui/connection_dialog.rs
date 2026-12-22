@@ -5,7 +5,7 @@
 //! Add/edit connection dialog, a libcosmic port of krust's `ConnectionPage`.
 
 use cosmic::Element;
-use cosmic::iced::{Alignment, Color};
+use cosmic::iced::{Alignment, Color, Length};
 use cosmic::widget::color_picker::{ColorPickerModel, ColorPickerUpdate};
 use cosmic::widget::{self};
 
@@ -115,8 +115,14 @@ pub enum ConnectionFormMessage {
     Save,
 }
 
+/// Fraction of the main-window width the connection dialog occupies.
+const WIDTH_RATIO: f32 = 0.45;
+
 /// Dialog element built from the current form state.
-pub fn view(form: &ConnectionForm) -> Element<'_, Message> {
+///
+/// `window_width` is the current main-window width in pixels; the dialog
+/// takes [`WIDTH_RATIO`] of it and re-lays out as the window resizes.
+pub fn view(form: &ConnectionForm, window_width: f32) -> Element<'_, Message> {
     let spacing = cosmic::theme::spacing();
 
     let mut controls = widget::column::with_capacity(9)
@@ -210,6 +216,7 @@ pub fn view(form: &ConnectionForm) -> Element<'_, Message> {
 
     widget::dialog()
         .title(fl!("connection"))
+        .width(Length::Fixed((window_width * WIDTH_RATIO).round()))
         .control(controls)
         .primary_action(
             widget::button::suggested(fl!("save"))

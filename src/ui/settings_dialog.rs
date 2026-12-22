@@ -15,8 +15,14 @@ use crate::app::Message;
 use crate::backend::settings::{AppTheme, MESSAGE_COLUMNS, MessagesSortOrder, Settings};
 use crate::fl;
 
+/// Fraction of the main-window width the settings dialog occupies.
+const WIDTH_RATIO: f32 = 0.55;
+
 /// Dialog element built from the current settings.
-pub fn view(settings: &Settings) -> Element<'_, Message> {
+///
+/// `window_width` is the current main-window width in pixels; the dialog
+/// takes [`WIDTH_RATIO`] of it and re-lays out as the window resizes.
+pub fn view(settings: &Settings, window_width: f32) -> Element<'_, Message> {
     let spacing = cosmic::theme::spacing();
 
     // Theme (applies immediately; System follows the desktop).
@@ -145,6 +151,7 @@ pub fn view(settings: &Settings) -> Element<'_, Message> {
 
     widget::dialog()
         .title(fl!("settings"))
+        .width(Length::Fixed((window_width * WIDTH_RATIO).round()))
         .control(controls)
         .primary_action(widget::button::suggested(fl!("ok")).on_press(Message::CloseDialog))
         .into()
