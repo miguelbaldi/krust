@@ -6,19 +6,21 @@
 //! cached (page size and fetch mode). Port of krust's
 //! `messages_cache_settings_dialog.rs` onto libcosmic.
 
-use chrono::{Local, NaiveDateTime, TimeZone, Timelike};
-
 use cosmic::Element;
 use cosmic::iced::{Alignment, Length};
 use cosmic::widget::{self, icon};
+use jiff::{
+    civil::{DateTime, Time},
+    tz::TimeZone,
+    Timestamp, ZonedDateTime,
+};
 
 use crate::app::Message;
 use crate::backend::repository::{FetchMode, KrustConnection, KrustTopic};
 use crate::fl;
+use crate::ui::datetime_input::DateTimeInput;
 use crate::ui::messages::AVAILABLE_PAGE_SIZES;
 
-/// The date/time format used by the "from date/time" fetch mode.
-const DATE_TIME_FORMAT: &str = "%d/%m/%Y %H:%M:%S";
 /// Default "messages per partition" for the oldest/newest fetch modes.
 const DEFAULT_MESSAGES_PER_PARTITION: f64 = 10000.0;
 /// Fetch modes in dropdown order.
@@ -41,14 +43,8 @@ pub struct CacheSettingsForm {
     pub fetch_mode: FetchMode,
     /// Messages per partition (oldest/newest modes).
     pub fetch_count: f64,
-    /// `dd/MM/yyyy` date (from date/time mode).
-    pub date_text: String,
-    /// Hour (0-23) of the from date/time.
-    pub hours: f64,
-    /// Minute (0-59) of the from date/time.
-    pub minutes: f64,
-    /// Second (0-59) of the from date/time.
-    pub seconds: f64,
+    /// From date/time (from date/time mode).
+    pub date_time: DateTime,
     /// Topic messages count shown in the status group (refreshable).
     pub status_count: Option<isize>,
     /// Topic partitions count shown in the status group (refreshable).
@@ -66,22 +62,18 @@ impl CacheSettingsForm {
             .min(AVAILABLE_PAGE_SIZES.len() - 1);
         let fetch_mode = cache.as_ref().map(|c| c.fetch_mode).unwrap_or_default();
 
-        let mut date_text = Local::now().format("%d/%m/%Y").to_string();
-        let mut hours = 0.0;
-        let mut minutes = 0.0;
-        let mut seconds = 0.0;
-        if fetch_mode == FetchMode::FromTimestamp {
-            let value = cache
+        let date_time = if fetch_mode == FetchMode::FromTimestamp {
+            let millis = cache
                 .as_ref()
                 .and_then(|c| c.fetch_value)
                 .unwrap_or_default();
-            if let Some(dt) = Local.timestamp_millis_opt(value).single() {
-                date_text = dt.format("%d/%m/%Y").to_string();
-                hours = dt.hour() as f64;
-                minutes = dt.minute() as f64;
-                seconds = dt.second() as f64;
-            }
-        }
+            Timestamp::from_millisecond(millis)
+                .ok()
+                .map(|ts| ts.to_zoned_datetime(TimeZone::system()).datetime())
+                .unwrap_or_else(today_midnight)
+        } else {
+            today_midnight()
+        };
 
         let status_count = topic.total;
         // The partitions carried by the topic are often empty (the
@@ -95,10 +87,7 @@ impl CacheSettingsForm {
             page_size_index,
             fetch_mode,
             fetch_count: DEFAULT_MESSAGES_PER_PARTITION,
-            date_text,
-            hours,
-            minutes,
-            seconds,
+            date_time,
             status_count,
             status_partitions,
         }
@@ -114,14 +103,8 @@ pub enum CacheSettingsFormMessage {
     FetchModeSet(usize),
     /// The messages-per-partition spin button changed.
     FetchCount(f64),
-    /// The date text input changed.
-    DateText(String),
-    /// The hour spin button changed.
-    Hours(f64),
-    /// The minute spin button changed.
-    Minutes(f64),
-    /// The second spin button changed.
-    Seconds(f64),
+    /// The from date/time input changed.
+    DateTimeChanged(DateTime),
     /// Refresh the topic messages count.
     RefreshCount,
     /// Copy the topic name to the clipboard.
@@ -139,21 +122,11 @@ pub fn fetch_value(form: &CacheSettingsForm) -> Option<i64> {
     match form.fetch_mode {
         FetchMode::All => None,
         FetchMode::Head | FetchMode::Tail => Some(form.fetch_count as i64),
-        FetchMode::FromTimestamp => {
-            let text = format!(
-                "{} {:02}:{:02}:{:02}",
-                form.date_text, form.hours as i32, form.minutes as i32, form.seconds as i32
-            );
-            NaiveDateTime::parse_from_str(&text, DATE_TIME_FORMAT)
-                .ok()
-                .and_then(|naive| {
-                    let offset = *Local::now().offset();
-                    naive
-                        .and_local_timezone(offset)
-                        .single()
-                        .map(|dt| dt.timestamp_millis())
-                })
-        }
+        FetchMode::FromTimestamp => form
+            .date_time
+            .to_zoned_datetime(TimeZone::system())
+            .ok()
+            .map(|zoned| zoned.timestamp().as_millisecond()),
     }
 }
 
@@ -288,23 +261,17 @@ pub fn view(form: &CacheSettingsForm, window_width: f32) -> Element<'_, Message>
             );
         }
         FetchMode::FromTimestamp => {
-            settings = settings
-                .push(
-                    widget::row::with_capacity(2)
-                        .spacing(spacing.space_s)
-                        .align_y(Alignment::Center)
-                        .push(widget::text(fl!("from-date")).width(Length::Fill))
-                        .push(
-                            widget::text_input("dd/MM/yyyy", &form.date_text)
-                                .on_input(|value| {
-                                    Message::CacheSettingsForm(CacheSettingsFormMessage::DateText(
-                                        value,
-                                    ))
-                                })
-                                .width(Length::Fixed(120.0)),
-                        ),
-                )
-                .push(time_row(form));
+            settings = settings.push(
+                widget::row::with_capacity(2)
+                    .spacing(spacing.space_s)
+                    .align_y(Alignment::Center)
+                    .push(widget::text(fl!("from-date")).width(Length::Fill))
+                    .push(DateTimeInput::new(form.date_time).on_change(|value| {
+                        Message::CacheSettingsForm(CacheSettingsFormMessage::DateTimeChanged(
+                            value,
+                        ))
+                    })),
+            );
         }
         FetchMode::All => {}
     }
@@ -326,45 +293,7 @@ pub fn view(form: &CacheSettingsForm, window_width: f32) -> Element<'_, Message>
         .into()
 }
 
-/// The hour : minute : second spin buttons for the from date/time mode.
-fn time_row(form: &CacheSettingsForm) -> Element<'_, Message> {
-    let spacing = cosmic::theme::spacing();
-    widget::row::with_capacity(7)
-        .spacing(spacing.space_xs)
-        .align_y(Alignment::Center)
-        .push(widget::text(fl!("time")))
-        .push(spin(form.hours, 0.0, 23.0, CacheSettingsFormMessage::Hours))
-        .push(widget::text(":"))
-        .push(spin(
-            form.minutes,
-            0.0,
-            59.0,
-            CacheSettingsFormMessage::Minutes,
-        ))
-        .push(widget::text(":"))
-        .push(spin(
-            form.seconds,
-            0.0,
-            59.0,
-            CacheSettingsFormMessage::Seconds,
-        ))
-        .into()
-}
-
-fn spin(
-    value: f64,
-    min: f64,
-    max: f64,
-    variant: fn(f64) -> CacheSettingsFormMessage,
-) -> Element<'static, Message> {
-    widget::spin_button(
-        format!("{:02}", value as i32),
-        "time",
-        value,
-        1.0,
-        min,
-        max,
-        move |value| Message::CacheSettingsForm(variant(value)),
-    )
-    .into()
+/// Today's date at midnight (local time): the default from date/time.
+fn today_midnight() -> DateTime {
+    Time::MIN.to_datetime(ZonedDateTime::now().date())
 }

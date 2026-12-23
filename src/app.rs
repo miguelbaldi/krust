@@ -2472,24 +2472,9 @@ impl AppModel {
                     form.fetch_count = value;
                 }
             }
-            CacheSettingsFormMessage::DateText(value) => {
+            CacheSettingsFormMessage::DateTimeChanged(value) => {
                 if let Some(form) = self.cache_settings_form.as_mut() {
-                    form.date_text = value;
-                }
-            }
-            CacheSettingsFormMessage::Hours(value) => {
-                if let Some(form) = self.cache_settings_form.as_mut() {
-                    form.hours = value;
-                }
-            }
-            CacheSettingsFormMessage::Minutes(value) => {
-                if let Some(form) = self.cache_settings_form.as_mut() {
-                    form.minutes = value;
-                }
-            }
-            CacheSettingsFormMessage::Seconds(value) => {
-                if let Some(form) = self.cache_settings_form.as_mut() {
-                    form.seconds = value;
+                    form.date_time = value;
                 }
             }
             CacheSettingsFormMessage::RefreshCount => {

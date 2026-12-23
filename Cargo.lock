@@ -3124,6 +3124,7 @@ dependencies = [
  "humansize",
  "i18n-embed",
  "i18n-embed-fl",
+ "jiff 1.1.1",
  "libcosmic",
  "once_cell",
  "open",

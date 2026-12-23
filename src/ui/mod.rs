@@ -13,6 +13,7 @@ pub mod cache_settings_dialog;
 pub mod connection_dialog;
 pub mod connections;
 pub mod create_topic_dialog;
+pub mod datetime_input;
 pub mod dialogs;
 pub mod line_number;
 pub mod message_viewer;
