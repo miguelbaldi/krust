@@ -81,7 +81,7 @@ Messages can be obtained in two ways:
 
 Per-topic cache settings control:
 
-- **Fetch Mode**: All, Newest, Oldest, or From date/time
+- **Fetch Mode**: All, Newest, Oldest, From date/time, or Date/time interval
 - **Page Size**: default number of messages per page
 
 ### Viewing Messages
@@ -106,9 +106,9 @@ The **Send** dialog supports:
 - **Single or multiple messages** in one operation
 - **Keys** per message
 - **Headers** per message
-- **Partition choice**: target an explicit partition, or leave it unset to use
-  Kafka-standard "by key" partitioning (murmur2 hashing, identical to the Kafka
-  client implementations)
+- **Partition choice**: send to a **random** partition, use Kafka-standard **by
+  key** partitioning (murmur2 hashing, identical to the Kafka client
+  implementations), or target a **fixed partition** from the topic's partition list
 
 Sending runs as a background task with progress reporting.
 

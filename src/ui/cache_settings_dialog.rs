@@ -122,8 +122,12 @@ pub fn build_fetch_mode(form: &CacheSettingsForm) -> FetchMode {
     let from = to_millis(&form.date_from);
     match form.fetch_mode {
         FetchMode::All => FetchMode::All,
-        FetchMode::Head { .. } => FetchMode::Head { count: form.fetch_count as i64 },
-        FetchMode::Tail { .. } => FetchMode::Tail { count: form.fetch_count as i64 },
+        FetchMode::Head { .. } => FetchMode::Head {
+            count: form.fetch_count as i64,
+        },
+        FetchMode::Tail { .. } => FetchMode::Tail {
+            count: form.fetch_count as i64,
+        },
         FetchMode::FromTimestamp { .. } => FetchMode::FromTimestamp { from },
         FetchMode::IntervalTimestamp { .. } => FetchMode::IntervalTimestamp {
             from,

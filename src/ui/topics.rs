@@ -16,7 +16,7 @@ use cosmic::iced::{
 use cosmic::widget::{self, icon, table};
 use cosmic::{Apply, Element};
 
-use crate::app::{Message, MenuAction};
+use crate::app::{MenuAction, Message};
 use crate::backend::repository::{KrustTopic, KrustTopicCache};
 use crate::fl;
 

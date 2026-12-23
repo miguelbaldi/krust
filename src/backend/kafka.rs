@@ -622,7 +622,8 @@ impl KafkaBackend {
                         .expect("should add partition/offset to list");
                 }),
                 FetchMode::FromTimestamp { from } | FetchMode::IntervalTimestamp { from, .. } => {
-                    let resolved = Self::resolve_offsets_for_timestamp(&consumer, partitions, topic, from);
+                    let resolved =
+                        Self::resolve_offsets_for_timestamp(&consumer, partitions, topic, from);
                     partitions.iter().for_each(|p| {
                         if let Some(offset) = resolved.get(&p.id) {
                             partition_list
@@ -701,7 +702,8 @@ impl KafkaBackend {
                     .consumer(CustomContext)
                     .expect("Consumer creation failed");
                 let fetched = self.fetch_partitions(&topic_name).await;
-                let start = Self::resolve_offsets_for_timestamp(&consumer, &fetched, &topic_name, from);
+                let start =
+                    Self::resolve_offsets_for_timestamp(&consumer, &fetched, &topic_name, from);
                 let end = Self::resolve_offsets_for_timestamp(&consumer, &fetched, &topic_name, to);
                 let parts: Vec<Partition> = fetched
                     .iter()

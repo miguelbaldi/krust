@@ -68,7 +68,7 @@ repository README, "Translators").
 
 ### Prerequisites
 
-- Rust 1.92 or later
+- Rust stable (see `rust-toolchain.toml`)
 - Git
 - Code editor (VS Code, Neovim, etc.)
 - System dependencies for your platform (see

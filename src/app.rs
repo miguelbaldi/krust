@@ -1917,7 +1917,7 @@ impl AppModel {
             // wiring the menu draws via segmented_button's in-app overlay,
             // which misplaces it (the framework's nav_bar() wires the same).
             .window_id_maybe(self.core.main_window_id())
-            .on_surface_action(|action| Message::Surface(action));
+            .on_surface_action(Message::Surface);
         // See view_topics: a distinct id prevents sharing tree state (and
         // its version-keyed maps) with the topics page's tab bar.
         tab_bar.set_id(widget::Id::new("krust-messages-tab-bar"));

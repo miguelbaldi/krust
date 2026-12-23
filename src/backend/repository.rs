@@ -71,10 +71,19 @@ pub struct KrustTopic {
 pub enum FetchMode {
     #[default]
     All,
-    Tail { count: i64 },
-    Head { count: i64 },
-    FromTimestamp { from: i64 },
-    IntervalTimestamp { from: i64, to: i64 },
+    Tail {
+        count: i64,
+    },
+    Head {
+        count: i64,
+    },
+    FromTimestamp {
+        from: i64,
+    },
+    IntervalTimestamp {
+        from: i64,
+        to: i64,
+    },
 }
 
 impl Display for FetchMode {
@@ -107,12 +116,8 @@ impl FetchMode {
 impl FromStr for FetchMode {
     type Err = ExternalError;
     fn from_str(text: &str) -> Result<Self, ExternalError> {
-        let invalid = || {
-            ExternalError::DisplayError(
-                "fetch mode not found".to_string(),
-                text.to_string(),
-            )
-        };
+        let invalid =
+            || ExternalError::DisplayError("fetch mode not found".to_string(), text.to_string());
         let (name, payload) = match text.split_once(':') {
             Some((name, payload)) => (name, Some(payload)),
             None => (text, None),
@@ -120,11 +125,15 @@ impl FromStr for FetchMode {
         let number = |value: &str| value.parse::<i64>().map_err(|_| invalid());
         match (name, payload) {
             ("All", None) => Ok(Self::All),
-            ("Head", Some(payload)) => Ok(Self::Head { count: number(payload)? }),
-            ("Tail", Some(payload)) => Ok(Self::Tail { count: number(payload)? }),
-            ("FromTimestamp", Some(payload)) => {
-                Ok(Self::FromTimestamp { from: number(payload)? })
-            }
+            ("Head", Some(payload)) => Ok(Self::Head {
+                count: number(payload)?,
+            }),
+            ("Tail", Some(payload)) => Ok(Self::Tail {
+                count: number(payload)?,
+            }),
+            ("FromTimestamp", Some(payload)) => Ok(Self::FromTimestamp {
+                from: number(payload)?,
+            }),
             ("IntervalTimestamp", Some(payload)) => {
                 let (from, to) = payload.split_once(':').ok_or_else(invalid)?;
                 Ok(Self::IntervalTimestamp {

@@ -16,7 +16,7 @@ Thank you for your interest in contributing to KRust! This document provides gui
 
 ## Introduction
 
-KRust is a Kafka desktop client built with Rust, GTK4, and libadwaita. We welcome contributions from developers of all skill levels.
+KRust is a Kafka desktop client built with Rust and libcosmic. We welcome contributions from developers of all skill levels.
 
 ## Code of Conduct
 
@@ -56,7 +56,7 @@ When suggesting a feature, please include:
 
 ### Prerequisites
 
-- Rust 1.92 or later
+- Rust stable (see `rust-toolchain.toml`)
 - Required system dependencies (see [README.md](README.md))
 
 ### Getting Started
@@ -101,16 +101,31 @@ cargo test -- --nocapture
 
 ### Code Quality
 
+Formatting and linting are enforced by CI — run both checks before submitting:
+
 ```bash
-# Check code style
-cargo fmt --check
+# Format all code (CI checks with nightly rustfmt)
+cargo +nightly fmt --all
 
-# Run clippy linter
-cargo clippy -- -D warnings
+# Verify formatting without modifying files (what CI runs)
+cargo +nightly fmt --all -- --check
 
-# Fix formatting
-cargo fmt
+# Lint — CI runs clippy with -D warnings: any warning fails the build
+cargo clippy --locked --profile ci --workspace --all-targets -- -D warnings
+
+# Or via the justfile
+just check
 ```
+
+**Rules:**
+
+- **Always run `cargo +nightly fmt --all`** before committing or presenting a
+  change — never leave formatting for CI to catch. Install the toolchain with
+  `rustup toolchain install nightly` if you do not have it.
+- **Clippy must be warning-free**, not just error-free. Fix every warning
+  before you finish — `cargo clippy --fix` applies suggestions
+  automatically. CI runs clippy with `-D warnings`, so a single warning fails
+  the build.
 
 ## Pull Request Guidelines
 
@@ -120,8 +135,8 @@ Before submitting a pull request, ensure:
 
 - [ ] Code follows the existing code style
 - [ ] All tests pass (`cargo test`)
-- [ ] Code is formatted (`cargo fmt`)
-- [ ] No clippy warnings (`cargo clippy -- -D warnings`)
+- [ ] Code is formatted (`cargo +nightly fmt --all -- --check`)
+- [ ] No clippy warnings (`cargo clippy --all-targets -- -D warnings`)
 - [ ] Documentation is updated if needed
 - [ ] Changes are committed with clear commit messages
 - [ ] No sensitive information (passwords, API keys) is committed
@@ -147,65 +162,41 @@ Include:
 
 ## Commit Message Guidelines
 
-We follow [Conventional Commits](https://www.conventionalcommits.org/).
-
 ### Format
 
 ```
-<type>(<scope>): <subject>
+<subject>
 
 <body>
-
-<footer>
 ```
-
-### Types
-
-- `feat`: A new feature
-- `fix`: A bug fix
-- `docs`: Documentation only changes
-- `style`: Changes that do not affect the meaning of the code
-- `refactor`: A code change that neither fixes a bug nor adds a feature
-- `perf`: A code change that improves performance
-- `test`: Adding missing tests or correcting existing tests
-- `build`: Changes that affect the build system or external dependencies
-- `ci`: Changes to CI configuration files and scripts
-- `chore`: Other changes that don't modify source or test files
 
 ### Examples
 
-```bash
-feat(connections): add SASL SCRAM-SHA-512 support
+```text
+Add topic copy context menus and search field improvements
 
-Implement support for SCRAM-SHA-512 authentication mechanism
-for Kafka connections.
-
-- Added SCRAM-SHA-512 configuration option
-- Updated authentication flow
-- Added tests for new mechanism
-
-Closes #123
+  - Tab bar and topics table right-click menus copy the topic name
+  - Search fields get a clear button; cached list refetches on clear
 ```
 
-```bash
-fix(cache): resolve corrupted cache issue
+```text
+Fix interval fetch bounds and cached message clearing
 
-Fixed issue where cache could become corrupted after
-sudden application termination.
-
-- Added transaction rollback on error
-- Implemented cache recovery on startup
-
-Fixes #456
+  - Sentinel offsets fall back to the per-partition high watermark
+  - Consumer upper bound is now exclusive, empty intervals cache nothing
 ```
 
 ### Guidelines
 
-- Use imperative mood in subject line ("add" not "added")
-- Limit subject line to 50 characters
+- Subject in imperative mood ("Add" not "Added" or "Adding")
 - Capitalize the subject line
 - Do not end the subject line with a period
+- Keep the subject concise (72 characters or fewer)
 - Use the body to explain what and why, not how
+- Body bullets use a two-space indent before the dash (`  - `), one short
+  line per bullet
+- No line over 120 columns — wrap long bullets with a 4-space continuation
+  indent
 
 ## Issue Reporting
 
@@ -273,8 +264,8 @@ If you discover a security vulnerability, please do NOT create a public issue. I
 
 - [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)
 - [Rust Style Guide](https://github.com/rust-lang/rfcs/blob/master/text/1578-style-guide.md)
-- [Relm4 Documentation](https://aaronerhardt.github.io/relm4-book/)
-- [GTK4 Documentation](https://docs.gtk.org/gtk4/)
+- [libcosmic](https://github.com/pop-os/libcosmic)
+- [iced](https://github.com/iced-rs/iced)
 
 ## Questions?
 

@@ -12,7 +12,7 @@ This guide covers installation of KRust on supported platforms.
   - Linux (x86_64) — primary target, full support
   - Windows (x86_64) — native installer
   - macOS — planned for future releases; not packaged yet
-- **Rust 1.92 or later** — only for building from source
+- **Rust stable** (see `rust-toolchain.toml`) — only for building from source
 - **A Kafka broker** — for testing/development
 
 ## Pre-built Binaries (Nightly)

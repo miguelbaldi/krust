@@ -1,9 +1,9 @@
 # KRust
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-[![Linux Build](https://img.shields.io/github/actions/workflow/status/miguelbaldi/krust/build_and_publish.yml?branch=main&label=Linux%20Build&style=flat)](https://github.com/miguelbaldi/krust/actions)
-[![Rust](https://img.shields.io/badge/Rust-1.92+-orange.svg)](https://www.rust-lang.org/tools/install)
-[![Downloads](https://img.shields.io/badge/Downloads-AppImage%2C%20RPM%2C%20DEB%2C%20Windows-blue)](https://github.com/miguelbaldi/krust/releases)
+[![License: GPL v3+](https://img.shields.io/badge/License-GPL%20v3%2B-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+[![Build](https://img.shields.io/github/actions/workflow/status/miguelbaldi/krust/build.yml?branch=main&label=Build&style=flat)](https://github.com/miguelbaldi/krust/actions)
+[![Rust](https://img.shields.io/badge/Rust-stable-orange.svg)](https://www.rust-lang.org/tools/install)
+[![Downloads](https://img.shields.io/badge/Downloads-Linux%20tarball%2C%20Windows%20installer-blue)](https://github.com/miguelbaldi/krust/releases)
 
 A Kafka desktop client built with Rust and libcosmic.
 
@@ -20,7 +20,7 @@ A Kafka desktop client built with Rust and libcosmic.
 
 ## Data
 
-Connections, topic caches, favourites, and settings live in `~/.local/share/KRust`, shared with KRust — existing data carries over.
+Connections, topic caches, favourites, and settings live in `~/.local/share/KRust` — the same location across versions, so existing data carries over.
 
 ## Keyboard shortcuts
 
@@ -31,6 +31,7 @@ Connections, topic caches, favourites, and settings live in `~/.local/share/KRus
 | `Ctrl+H` | About |
 | `Ctrl+M` | Cache manager |
 | `Ctrl+,` | Keyboard shortcuts |
+| `Ctrl+A` | Select all messages |
 | `Ctrl+Q` | Quit |
 
 ## Installation
@@ -57,7 +58,7 @@ If packaging for a Linux distribution, vendor dependencies locally with the `ven
 ```sh
 just vendor
 just build-vendored
-just rootdir=debian/cosmic-krust prefix=/usr install
+just rootdir=debian/krust prefix=/usr install
 ```
 
 It is recommended to build a source tarball with the vendored dependencies, which can typically be done by running `just vendor` on the host system before it enters the build environment.
@@ -70,7 +71,7 @@ License headers are managed with `licensure` (see [.licensure.yml](./.licensure.
 
 ## License
 
-Cosmic Krust is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+KRust is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
 
 See [COPYING](./COPYING) for the full license text.
 
