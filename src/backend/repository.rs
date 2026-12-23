@@ -71,35 +71,68 @@ pub struct KrustTopic {
 pub enum FetchMode {
     #[default]
     All,
-    Tail,
-    Head,
-    FromTimestamp,
+    Tail { count: i64 },
+    Head { count: i64 },
+    FromTimestamp { from: i64 },
+    IntervalTimestamp { from: i64, to: i64 },
 }
 
 impl Display for FetchMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> fmt::Result {
         let label = match self {
             Self::All => "All".to_string(),
-            Self::Tail => "Newest".to_string(),
-            Self::Head => "Oldest".to_string(),
-            Self::FromTimestamp => "From date/time".to_string(),
+            Self::Tail { .. } => "Newest".to_string(),
+            Self::Head { .. } => "Oldest".to_string(),
+            Self::FromTimestamp { .. } => "From date/time".to_string(),
+            Self::IntervalTimestamp { .. } => "Date/time interval".to_string(),
         };
         write!(f, "{}", label)
+    }
+}
+
+impl FetchMode {
+    /// The machine-readable form stored in the `fetch_mode` database
+    /// column: variant name plus payload, `:`-separated.
+    pub fn encode(&self) -> String {
+        match self {
+            Self::All => "All".to_string(),
+            Self::Head { count } => format!("Head:{count}"),
+            Self::Tail { count } => format!("Tail:{count}"),
+            Self::FromTimestamp { from } => format!("FromTimestamp:{from}"),
+            Self::IntervalTimestamp { from, to } => format!("IntervalTimestamp:{from}:{to}"),
+        }
     }
 }
 
 impl FromStr for FetchMode {
     type Err = ExternalError;
     fn from_str(text: &str) -> Result<Self, ExternalError> {
-        match text {
-            "All" => Ok(Self::All),
-            "Newest" => Ok(Self::Tail),
-            "Oldest" => Ok(Self::Head),
-            "From date/time" => Ok(Self::FromTimestamp),
-            _ => Err(ExternalError::DisplayError(
+        let invalid = || {
+            ExternalError::DisplayError(
                 "fetch mode not found".to_string(),
                 text.to_string(),
-            )),
+            )
+        };
+        let (name, payload) = match text.split_once(':') {
+            Some((name, payload)) => (name, Some(payload)),
+            None => (text, None),
+        };
+        let number = |value: &str| value.parse::<i64>().map_err(|_| invalid());
+        match (name, payload) {
+            ("All", None) => Ok(Self::All),
+            ("Head", Some(payload)) => Ok(Self::Head { count: number(payload)? }),
+            ("Tail", Some(payload)) => Ok(Self::Tail { count: number(payload)? }),
+            ("FromTimestamp", Some(payload)) => {
+                Ok(Self::FromTimestamp { from: number(payload)? })
+            }
+            ("IntervalTimestamp", Some(payload)) => {
+                let (from, to) = payload.split_once(':').ok_or_else(invalid)?;
+                Ok(Self::IntervalTimestamp {
+                    from: number(from)?,
+                    to: number(to)?,
+                })
+            }
+            _ => Err(invalid()),
         }
     }
 }
@@ -109,7 +142,6 @@ pub struct KrustTopicCache {
     pub connection_id: isize,
     pub topic_name: String,
     pub fetch_mode: FetchMode,
-    pub fetch_value: Option<i64>,
     pub default_page_size: u16,
     pub last_updated: Option<i64>,
 }
@@ -490,6 +522,35 @@ impl Repository {
                     PRAGMA foreign_keys=on;
                     "#
                 ),
+                M::up(
+                    r#"
+                    PRAGMA foreign_keys=off;
+
+                    ALTER TABLE kr_topic_cache RENAME TO _kr_topic_cache_v1;
+                    CREATE TABLE kr_topic_cache (
+                        connection_id INTEGER
+                        ,topic_name TEXT
+                        ,fetch_mode TEXT
+                        ,last_updated INTEGER
+                        ,default_page_size INTEGER
+                        ,PRIMARY KEY (connection_id, topic_name)
+                        ,FOREIGN KEY (connection_id,topic_name) REFERENCES kr_topic(connection_id, NAME) ON DELETE CASCADE
+                    );
+                    INSERT INTO kr_topic_cache (connection_id, topic_name, fetch_mode, last_updated, default_page_size)
+                    SELECT connection_id, topic_name,
+                        CASE fetch_mode
+                            WHEN 'All' THEN 'All'
+                            WHEN 'Oldest' THEN 'Head:' || COALESCE(fetch_value, 0)
+                            WHEN 'Newest' THEN 'Tail:' || COALESCE(fetch_value, 0)
+                            WHEN 'From date/time' THEN 'FromTimestamp:' || COALESCE(fetch_value, 0)
+                            ELSE fetch_mode
+                        END,
+                        last_updated, default_page_size
+                    FROM _kr_topic_cache_v1;
+                    DROP TABLE _kr_topic_cache_v1;
+                    PRAGMA foreign_keys=on;
+                    "#
+                ),
             ])
         });
         let mut conn = database_connection()?;
@@ -770,7 +831,6 @@ impl Repository {
         let fetch_mode = cache.fetch_mode;
         let last_updated = cache.last_updated;
         let default_page_size = cache.default_page_size;
-        let fetch_value = cache.fetch_value;
 
         let topic = self.find_topic(conn_id, &topic_name);
         if topic.is_none() {
@@ -792,12 +852,11 @@ impl Repository {
         };
         let conn = database_connection_with_name(&self.database_name)?;
         let mut stmt_by_id = conn.prepare_cached(
-            "INSERT INTO kr_topic_cache(connection_id, topic_name, fetch_mode, fetch_value, last_updated, default_page_size)
-            VALUES (:cid, :topic, :fetch_mode, :fetch_value, :last_updated, :default_page_size)
+            "INSERT INTO kr_topic_cache(connection_id, topic_name, fetch_mode, last_updated, default_page_size)
+            VALUES (:cid, :topic, :fetch_mode, :last_updated, :default_page_size)
             ON CONFLICT(connection_id, topic_name)
             DO UPDATE SET
                             fetch_mode=excluded.fetch_mode,
-                            fetch_value=excluded.fetch_value,
                             last_updated=excluded.last_updated,
                             default_page_size=excluded.default_page_size",
         )?;
@@ -807,7 +866,6 @@ impl Repository {
                 connection_id: conn_id,
                 topic_name: t_name.clone(),
                 fetch_mode,
-                fetch_value,
                 last_updated,
                 default_page_size,
             })
@@ -817,8 +875,7 @@ impl Repository {
             .execute(named_params! {
             ":cid": &conn_id,
             ":topic": topic_name.clone(),
-            ":fetch_mode": &fetch_mode.to_string(),
-            ":fetch_value": &fetch_value,
+            ":fetch_mode": &fetch_mode.encode(),
             ":last_updated": &last_updated,
             ":default_page_size": &default_page_size })
             .map(row_to_model)?
@@ -866,7 +923,6 @@ impl Repository {
                 connection_id,
                 topic_name,
                 fetch_mode,
-                fetch_value,
                 last_updated,
                 default_page_size
             FROM kr_topic_cache WHERE connection_id = :cid AND topic_name = :topic",
@@ -880,9 +936,8 @@ impl Repository {
                     topic_name: row.get(1)?,
                     fetch_mode: FetchMode::from_str(row.get::<usize, String>(2)?.as_str())
                         .unwrap_or_default(),
-                    fetch_value: row.get(3)?,
-                    last_updated: row.get(4)?,
-                    default_page_size: row.get(5)?,
+                    last_updated: row.get(3)?,
+                    default_page_size: row.get(4)?,
                 })
             },
         )
@@ -916,7 +971,7 @@ impl Repository {
     ) -> Result<Vec<KrustTopic>, ExternalError> {
         let conn = database_connection_with_name(&self.database_name)?;
         let mut stmt = conn.prepare_cached(
-            "SELECT t.connection_id, t.name, t.favourite, c.fetch_mode, c.fetch_value, c.default_page_size, c.last_updated
+            "SELECT t.connection_id, t.name, t.favourite, c.fetch_mode, c.default_page_size, c.last_updated
             FROM kr_topic t
             LEFT JOIN kr_topic_cache c ON c.connection_id = t.connection_id AND c.topic_name = t.name
             WHERE t.connection_id = :cid",
@@ -932,9 +987,8 @@ impl Repository {
                         connection_id: conn_id,
                         topic_name: topic_name.clone(),
                         fetch_mode,
-                        fetch_value: row.get(4)?,
-                        default_page_size: row.get(5)?,
-                        last_updated: row.get(6)?,
+                        default_page_size: row.get(4)?,
+                        last_updated: row.get(5)?,
                     })
                 } else {
                     None

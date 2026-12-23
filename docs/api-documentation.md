@@ -186,7 +186,6 @@ pub struct KrustTopicCache {
     pub connection_id: isize,
     pub topic_name: String,
     pub fetch_mode: FetchMode,
-    pub fetch_value: Option<i64>,
     pub default_page_size: u16,
     pub last_updated: Option<i64>,
 }
@@ -194,10 +193,11 @@ pub struct KrustTopicCache {
 #[derive(Default)]
 pub enum FetchMode {
     #[default]
-    All,             // displayed as "All"
-    Tail,            // displayed as "Newest"
-    Head,            // displayed as "Oldest"
-    FromTimestamp,   // displayed as "From date/time"
+    All,                            // displayed as "All"
+    Tail { count: i64 },            // displayed as "Newest"
+    Head { count: i64 },            // displayed as "Oldest"
+    FromTimestamp { from: i64 },    // displayed as "From date/time"
+    IntervalTimestamp { from: i64, to: i64 },  // displayed as "Date/time interval"
 }
 ```
 
@@ -500,7 +500,6 @@ CREATE TABLE kr_topic_cache (
     topic_name TEXT,
     fetch_mode TEXT,
     last_updated INTEGER,
-    fetch_value INTEGER,
     default_page_size INTEGER,
     PRIMARY KEY (connection_id, topic_name),
     FOREIGN KEY (connection_id, topic_name)

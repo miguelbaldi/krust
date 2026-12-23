@@ -1077,6 +1077,9 @@ impl cosmic::Application for AppModel {
             Message::MessagesRefreshCache => {
                 if let Some(state) = self.active_messages_state_mut() {
                     state.mode = MessagesMode::Cached { refresh: true };
+                    // The fetch destroys and rebuilds the cache: clear the
+                    // table now so stale rows do not linger while it runs.
+                    state.clear_table();
                 }
                 return self.fetch_messages();
             }
@@ -1116,7 +1119,15 @@ impl cosmic::Application for AppModel {
                 return self.status_stop(Some(fl!("cache-destroyed")), None);
             }
 
-            Message::MessagesFetch => return self.fetch_messages(),
+            Message::MessagesFetch => {
+                // Clear the table right away: the fetch replaces the rows,
+                // and stale messages must not linger while the new ones are
+                // in flight.
+                if let Some(state) = self.active_messages_state_mut() {
+                    state.clear_table();
+                }
+                return self.fetch_messages();
+            }
 
             Message::MessagesStop => {
                 if let Some(state) = self.active_messages_state_mut() {
@@ -2473,9 +2484,14 @@ impl AppModel {
                     form.fetch_count = value;
                 }
             }
-            CacheSettingsFormMessage::DateTimeChanged(value) => {
+            CacheSettingsFormMessage::DateFromChanged(value) => {
                 if let Some(form) = self.cache_settings_form.as_mut() {
-                    form.date_time = value;
+                    form.date_from = value;
+                }
+            }
+            CacheSettingsFormMessage::DateToChanged(value) => {
+                if let Some(form) = self.cache_settings_form.as_mut() {
+                    form.date_to = value;
                 }
             }
             CacheSettingsFormMessage::RefreshCount => {
@@ -2553,8 +2569,7 @@ impl AppModel {
         let cache = KrustTopicCache {
             connection_id,
             topic_name: topic_name.clone(),
-            fetch_mode: form.fetch_mode,
-            fetch_value: cache_settings_dialog::fetch_value(&form),
+            fetch_mode: cache_settings_dialog::build_fetch_mode(&form),
             default_page_size: form.page_size_index as u16,
             last_updated: Some(chrono::Utc::now().timestamp_millis()),
         };
@@ -2586,6 +2601,12 @@ impl AppModel {
                 .copied()
                 .unwrap_or(state.page_size);
             refetch = matches!(state.mode, MessagesMode::Cached { .. });
+            if refetch {
+                // The cached messages were just destroyed and the refetch
+                // rebuilds them: clear the table now so the stale rows are
+                // not shown while the cache is rebuilt.
+                state.clear_table();
+            }
         }
 
         self.dialog = None;

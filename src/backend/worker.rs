@@ -180,7 +180,6 @@ impl MessagesWorker {
                 connection_id: cached.connection_id,
                 topic_name: cached.topic_name,
                 fetch_mode: cached.fetch_mode,
-                fetch_value: cached.fetch_value,
                 default_page_size: cached.default_page_size,
                 last_updated: cached_ts,
             }
@@ -189,7 +188,6 @@ impl MessagesWorker {
                 connection_id: request.connection.id.unwrap(),
                 topic_name: topic.name.clone(),
                 fetch_mode: FetchMode::default(),
-                fetch_value: None,
                 default_page_size: 0,
                 last_updated: cached_ts,
             }

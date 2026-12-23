@@ -540,13 +540,45 @@ impl KafkaBackend {
         );
         output
     }
+    /// Resolve, for every partition, the offset of the first message whose
+    /// timestamp is at or after `millis` (epoch milliseconds). Returns an
+    /// empty map when the broker lookup fails.
+    fn resolve_offsets_for_timestamp(
+        consumer: &LoggingConsumer,
+        partitions: &[Partition],
+        topic: &str,
+        millis: i64,
+    ) -> HashMap<i32, i64> {
+        let mut tpl = TopicPartitionList::with_capacity(partitions.len());
+        for p in partitions {
+            tpl.add_partition_offset(topic, p.id, Offset::from_raw(millis))
+                .expect("should add partition/offset to list");
+        }
+        let Ok(resolved) = consumer.offsets_for_times(tpl, Duration::from_secs(60)) else {
+            warn!("offsets_for_times failed for topic {topic} at {millis}");
+            return HashMap::new();
+        };
+        resolved
+            .elements()
+            .iter()
+            .filter_map(|t| {
+                // Sentinel offsets (e.g. `End` for a query timestamp past
+                // the partition's last message) are not concrete positions:
+                // drop them so callers fall back to the partition's high
+                // watermark instead of bounding by a negative value.
+                t.offset()
+                    .to_raw()
+                    .filter(|offset| *offset >= 0)
+                    .map(|offset| (t.partition(), offset))
+            })
+            .collect()
+    }
     pub async fn fetch_and_build_partition_list<'a>(
         &self,
         request: &'a CacheMessagesRequest<'a>,
     ) -> TopicPartitionList {
         let topic = &request.cache_settings.topic_name.clone();
         let fetch = request.cache_settings.fetch_mode;
-        let fetch_value = request.cache_settings.fetch_value.unwrap_or_default();
         let refresh = request.refresh;
         let mut mrepo = request.messages_repository.clone();
         info!(
@@ -579,30 +611,25 @@ impl KafkaBackend {
             });
         } else {
             match fetch {
-                FetchMode::All | FetchMode::Head => partitions.iter().for_each(|p| {
+                FetchMode::All | FetchMode::Head { .. } => partitions.iter().for_each(|p| {
                     partition_list
                         .add_partition_offset(topic, p.id, Offset::Beginning)
                         .expect("should add partition/offset to list");
                 }),
-                FetchMode::Tail => partitions.iter().for_each(|p| {
+                FetchMode::Tail { count } => partitions.iter().for_each(|p| {
                     partition_list
-                        .add_partition_offset(topic, p.id, Offset::OffsetTail(fetch_value))
+                        .add_partition_offset(topic, p.id, Offset::OffsetTail(count))
                         .expect("should add partition/offset to list");
                 }),
-                FetchMode::FromTimestamp => {
-                    let mut tpl = TopicPartitionList::with_capacity(partitions.len());
+                FetchMode::FromTimestamp { from } | FetchMode::IntervalTimestamp { from, .. } => {
+                    let resolved = Self::resolve_offsets_for_timestamp(&consumer, partitions, topic, from);
                     partitions.iter().for_each(|p| {
-                        tpl.add_partition_offset(topic, p.id, Offset::from_raw(fetch_value))
-                            .expect("should add partition/offset to list");
-                    });
-                    let result = consumer.offsets_for_times(tpl, Duration::from_secs(60));
-                    if let Ok(tpl) = result {
-                        tpl.elements().iter().for_each(|t| {
+                        if let Some(offset) = resolved.get(&p.id) {
                             partition_list
-                                .add_partition_offset(t.topic(), t.partition(), t.offset())
+                                .add_partition_offset(topic, p.id, Offset::from_raw(*offset))
                                 .expect("should add partition/offset to list");
-                        });
-                    };
+                        }
+                    });
                 }
             };
         }
@@ -616,7 +643,6 @@ impl KafkaBackend {
     ) -> Result<Duration, ExternalError> {
         let start_mark = Instant::now();
         let fetch = request.cache_settings.fetch_mode;
-        let fetch_value = request.cache_settings.fetch_value;
         let topic_name = request.cache_settings.topic_name.clone();
         let mrepo = request.messages_repository;
         let task = request.task.clone();
@@ -629,19 +655,19 @@ impl KafkaBackend {
                 info!("cache_messages[{:?}]::{:?}", fetch, &result.partitions);
                 (result.total.unwrap_or_default(), result.partitions)
             }
-            FetchMode::Head => {
+            FetchMode::Head { count } => {
                 let result = self
-                    .topic_message_count(&topic_name, Some(KafkaFetch::Oldest), fetch_value, None)
+                    .topic_message_count(&topic_name, Some(KafkaFetch::Oldest), Some(count), None)
                     .await;
                 (result.total.unwrap_or_default(), result.partitions)
             }
-            FetchMode::Tail => {
+            FetchMode::Tail { count } => {
                 let result = self
-                    .topic_message_count(&topic_name, Some(KafkaFetch::Newest), fetch_value, None)
+                    .topic_message_count(&topic_name, Some(KafkaFetch::Newest), Some(count), None)
                     .await;
                 (result.total.unwrap_or_default(), result.partitions)
             }
-            FetchMode::FromTimestamp => {
+            FetchMode::FromTimestamp { .. } => {
                 let ts_partitions: Vec<Partition> = partitions
                     .elements()
                     .iter()
@@ -669,6 +695,38 @@ impl KafkaBackend {
                     .collect();
                 debug!("from_timestamp partitions: {:?}", &parts);
                 (result.total.unwrap_or_default(), parts)
+            }
+            FetchMode::IntervalTimestamp { from, to } => {
+                let consumer: LoggingConsumer = self
+                    .consumer(CustomContext)
+                    .expect("Consumer creation failed");
+                let fetched = self.fetch_partitions(&topic_name).await;
+                let start = Self::resolve_offsets_for_timestamp(&consumer, &fetched, &topic_name, from);
+                let end = Self::resolve_offsets_for_timestamp(&consumer, &fetched, &topic_name, to);
+                let parts: Vec<Partition> = fetched
+                    .iter()
+                    .map(|p| Partition {
+                        id: p.id,
+                        offset_low: start.get(&p.id).copied(),
+                        offset_high: Some(
+                            end.get(&p.id)
+                                .copied()
+                                .unwrap_or(p.offset_high.unwrap_or_default()),
+                        ),
+                    })
+                    .collect();
+                let total: isize = parts
+                    .iter()
+                    .filter_map(|p| {
+                        let low = p.offset_low?;
+                        let high = p.offset_high?;
+                        Some((high - low).max(0))
+                    })
+                    .sum::<i64>()
+                    .try_into()
+                    .unwrap_or_default();
+                debug!("interval partitions: {:?}", &parts);
+                (total, parts)
             }
         };
         let part_last_offset_map = partitions_list
@@ -846,7 +904,13 @@ impl KafkaBackend {
                         let max_offset = *part_last_offset_map
                             .get(&current_partition)
                             .expect("should have partition last offset");
-                        if current_offset <= max_offset {
+                        // `max_offset` is an exclusive upper bound for every
+                        // mode: the high watermark for All/Tail/FromTimestamp
+                        // (and the interval `to` bound, which is the first
+                        // offset at/after `to`), `low + count` for Head. Use
+                        // `<` so the message sitting exactly at the bound —
+                        // whose timestamp is at/after `to` — is not cached.
+                        if current_offset < max_offset {
                             let payload = match m.payload_view::<str>() {
                                 None => "",
                                 Some(Ok(s)) => s,

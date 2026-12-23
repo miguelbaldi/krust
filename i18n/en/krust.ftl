@@ -138,6 +138,7 @@ default-page-size = Default page size
 fetch-mode = Fetch mode
 messages-per-partition = Messages per partition
 from-date = From date
+to-date = To date
 time = Time
 apply = Apply
 refresh-value = Refresh

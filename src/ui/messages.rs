@@ -423,6 +423,17 @@ impl MessagesTabState {
         self.refresh_content();
     }
 
+    /// Empty the table: drop the rows, the selection, the viewer and the
+    /// total, then rebuild the (now empty) list content. Used right before
+    /// a fetch or a cache rebuild replaces the content, so stale messages
+    /// are not shown while the new ones are in flight.
+    pub fn clear_table(&mut self) {
+        self.rows.clear();
+        self.total = 0;
+        self.viewer = None;
+        self.rebuild();
+    }
+
     /// Re-derive the list content (search filter + sort) from [`Self::rows`],
     /// keeping the current selection.
     ///

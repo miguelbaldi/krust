@@ -24,11 +24,12 @@ use crate::ui::messages::AVAILABLE_PAGE_SIZES;
 /// Default "messages per partition" for the oldest/newest fetch modes.
 const DEFAULT_MESSAGES_PER_PARTITION: f64 = 10000.0;
 /// Fetch modes in dropdown order.
-pub const FETCH_MODES: [FetchMode; 4] = [
+pub const FETCH_MODES: [FetchMode; 5] = [
     FetchMode::All,
-    FetchMode::Head,
-    FetchMode::Tail,
-    FetchMode::FromTimestamp,
+    FetchMode::Head { count: 0 },
+    FetchMode::Tail { count: 0 },
+    FetchMode::FromTimestamp { from: 0 },
+    FetchMode::IntervalTimestamp { from: 0, to: 0 },
 ];
 
 /// State of the cache settings dialog form.
@@ -43,8 +44,10 @@ pub struct CacheSettingsForm {
     pub fetch_mode: FetchMode,
     /// Messages per partition (oldest/newest modes).
     pub fetch_count: f64,
-    /// From date/time (from date/time mode).
-    pub date_time: DateTime,
+    /// From date/time (from date/time and interval modes).
+    pub date_from: DateTime,
+    /// To date/time (interval mode).
+    pub date_to: DateTime,
     /// Topic messages count shown in the status group (refreshable).
     pub status_count: Option<isize>,
     /// Topic partitions count shown in the status group (refreshable).
@@ -62,17 +65,10 @@ impl CacheSettingsForm {
             .min(AVAILABLE_PAGE_SIZES.len() - 1);
         let fetch_mode = cache.as_ref().map(|c| c.fetch_mode).unwrap_or_default();
 
-        let date_time = if fetch_mode == FetchMode::FromTimestamp {
-            let millis = cache
-                .as_ref()
-                .and_then(|c| c.fetch_value)
-                .unwrap_or_default();
-            Timestamp::from_millisecond(millis)
-                .ok()
-                .map(|ts| ts.to_zoned_datetime(TimeZone::system()).datetime())
-                .unwrap_or_else(today_midnight)
-        } else {
-            today_midnight()
+        let (date_from, date_to) = match fetch_mode {
+            FetchMode::FromTimestamp { from } => (from_millis(from), today_end()),
+            FetchMode::IntervalTimestamp { from, to } => (from_millis(from), from_millis(to)),
+            _ => (today_midnight(), today_end()),
         };
 
         let status_count = topic.total;
@@ -87,7 +83,8 @@ impl CacheSettingsForm {
             page_size_index,
             fetch_mode,
             fetch_count: DEFAULT_MESSAGES_PER_PARTITION,
-            date_time,
+            date_from,
+            date_to,
             status_count,
             status_partitions,
         }
@@ -104,7 +101,9 @@ pub enum CacheSettingsFormMessage {
     /// The messages-per-partition spin button changed.
     FetchCount(f64),
     /// The from date/time input changed.
-    DateTimeChanged(DateTime),
+    DateFromChanged(DateTime),
+    /// The to date/time input changed.
+    DateToChanged(DateTime),
     /// Refresh the topic messages count.
     RefreshCount,
     /// Copy the topic name to the clipboard.
@@ -117,16 +116,19 @@ pub enum CacheSettingsFormMessage {
     Apply,
 }
 
-/// Compute the `fetch_value` stored in the cache from the current form.
-pub fn fetch_value(form: &CacheSettingsForm) -> Option<i64> {
+/// Build the `FetchMode` stored in the cache from the current form,
+/// carrying the form's values as the mode's payload.
+pub fn build_fetch_mode(form: &CacheSettingsForm) -> FetchMode {
+    let from = to_millis(&form.date_from);
     match form.fetch_mode {
-        FetchMode::All => None,
-        FetchMode::Head | FetchMode::Tail => Some(form.fetch_count as i64),
-        FetchMode::FromTimestamp => form
-            .date_time
-            .to_zoned_datetime(TimeZone::system())
-            .ok()
-            .map(|zoned| zoned.timestamp().as_millisecond()),
+        FetchMode::All => FetchMode::All,
+        FetchMode::Head { .. } => FetchMode::Head { count: form.fetch_count as i64 },
+        FetchMode::Tail { .. } => FetchMode::Tail { count: form.fetch_count as i64 },
+        FetchMode::FromTimestamp { .. } => FetchMode::FromTimestamp { from },
+        FetchMode::IntervalTimestamp { .. } => FetchMode::IntervalTimestamp {
+            from,
+            to: to_millis(&form.date_to),
+        },
     }
 }
 
@@ -222,7 +224,7 @@ pub fn view(form: &CacheSettingsForm, window_width: f32) -> Element<'_, Message>
     let fetch_mode_labels: Vec<String> = FETCH_MODES.iter().map(|mode| mode.to_string()).collect();
     let fetch_mode_index = FETCH_MODES
         .iter()
-        .position(|mode| *mode == form.fetch_mode)
+        .position(|mode| std::mem::discriminant(mode) == std::mem::discriminant(&form.fetch_mode))
         .unwrap_or(0);
     let fetch_mode = widget::row::with_capacity(2)
         .spacing(spacing.space_s)
@@ -241,7 +243,7 @@ pub fn view(form: &CacheSettingsForm, window_width: f32) -> Element<'_, Message>
         .push(fetch_mode);
 
     match form.fetch_mode {
-        FetchMode::Head | FetchMode::Tail => {
+        FetchMode::Head { .. } | FetchMode::Tail { .. } => {
             settings = settings.push(
                 widget::row::with_capacity(2)
                     .spacing(spacing.space_s)
@@ -260,22 +262,55 @@ pub fn view(form: &CacheSettingsForm, window_width: f32) -> Element<'_, Message>
                     )),
             );
         }
-        FetchMode::FromTimestamp => {
+        FetchMode::FromTimestamp { .. } => {
             settings = settings.push(
                 widget::row::with_capacity(2)
                     .spacing(spacing.space_s)
                     .align_y(Alignment::Center)
                     .push(widget::text(fl!("from-date")).width(Length::Fill))
                     .push(
-                        DateTimeInput::new(form.date_time)
+                        DateTimeInput::new(form.date_from)
                             .show_seconds(true)
                             .on_change(|value| {
                                 Message::CacheSettingsForm(
-                                    CacheSettingsFormMessage::DateTimeChanged(value),
+                                    CacheSettingsFormMessage::DateFromChanged(value),
                                 )
                             }),
                     ),
             );
+        }
+        FetchMode::IntervalTimestamp { .. } => {
+            settings = settings
+                .push(
+                    widget::row::with_capacity(2)
+                        .spacing(spacing.space_s)
+                        .align_y(Alignment::Center)
+                        .push(widget::text(fl!("from-date")).width(Length::Fill))
+                        .push(
+                            DateTimeInput::new(form.date_from)
+                                .show_seconds(true)
+                                .on_change(|value| {
+                                    Message::CacheSettingsForm(
+                                        CacheSettingsFormMessage::DateFromChanged(value),
+                                    )
+                                }),
+                        ),
+                )
+                .push(
+                    widget::row::with_capacity(2)
+                        .spacing(spacing.space_s)
+                        .align_y(Alignment::Center)
+                        .push(widget::text(fl!("to-date")).width(Length::Fill))
+                        .push(
+                            DateTimeInput::new(form.date_to)
+                                .show_seconds(true)
+                                .on_change(|value| {
+                                    Message::CacheSettingsForm(
+                                        CacheSettingsFormMessage::DateToChanged(value),
+                                    )
+                                }),
+                        ),
+                );
         }
         FetchMode::All => {}
     }
@@ -300,4 +335,29 @@ pub fn view(form: &CacheSettingsForm, window_width: f32) -> Element<'_, Message>
 /// Today's date at midnight (local time): the default from date/time.
 fn today_midnight() -> DateTime {
     Time::MIN.to_datetime(ZonedDateTime::now().date())
+}
+
+/// Today's date at the end of the day (23:59:59.999999999, local time):
+/// the default "to" date/time for the interval mode.
+fn today_end() -> DateTime {
+    Time::MAX.to_datetime(ZonedDateTime::now().date())
+}
+
+/// Civil date/time from epoch milliseconds (local time), falling back to
+/// [`today_midnight`] when the value cannot be represented.
+fn from_millis(millis: i64) -> DateTime {
+    Timestamp::from_millisecond(millis)
+        .ok()
+        .map(|ts| ts.to_zoned_datetime(TimeZone::system()).datetime())
+        .unwrap_or_else(today_midnight)
+}
+
+/// Epoch milliseconds (local time) from a civil date/time; 0 when the
+/// value cannot be represented in the system time zone.
+fn to_millis(date_time: &DateTime) -> i64 {
+    date_time
+        .to_zoned_datetime(TimeZone::system())
+        .ok()
+        .map(|zoned| zoned.timestamp().as_millisecond())
+        .unwrap_or_default()
 }
