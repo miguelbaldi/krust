@@ -605,9 +605,10 @@ fn toolbar(state: &MessagesTabState, cached: bool) -> Element<'_, Message> {
         has_selection.then_some(Message::MessagesResend { with_key: false }),
     );
 
-    let search = widget::text_input(fl!("search-messages"), &state.search)
+    let search = widget::text_input::search_input(fl!("search-messages"), &state.search)
         .on_input(Message::MessagesSearch)
         .on_submit(|_| Message::MessagesSearchSubmit)
+        .on_clear(Message::MessagesSearchClear)
         .width(Length::Fixed(240.0));
 
     let scope_labels: Vec<String> = vec![fl!("value"), fl!("headers"), fl!("value-headers")];

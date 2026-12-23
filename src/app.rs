@@ -79,6 +79,9 @@ pub struct AppModel {
     /// Last known keyboard modifiers, tracked globally (cosmic-files
     /// pattern) so modifier-based row clicks resolve ctrl/shift selection.
     modifiers: keyboard::Modifiers,
+    /// Topic name recorded from the last right-click on a messages tab or
+    /// topics-table row; target of the "Copy topic name" context-menu item.
+    context_topic_name: Option<String>,
     /// Kafka connections known to the local database.
     connections: Vec<KrustConnection>,
     /// State of the add/edit connection dialog.
@@ -153,6 +156,9 @@ pub enum Message {
     TopicsItemSelect(table::Entity),
     /// A topics row was double-clicked.
     TopicsOpenTopic(table::Entity),
+    /// Right-click on a topics-table row: records the row's topic as the
+    /// copy target for the context menu.
+    TopicsItemRightClick(table::Entity),
     /// A topics table category header was clicked.
     TopicsCategorySelect(TopicCategory),
     /// The topics search field changed.
@@ -193,6 +199,13 @@ pub enum Message {
     MessagesTabActivate(segmented_button::Entity),
     /// The close button of a messages tab was pressed.
     MessagesTabClose(segmented_button::Entity),
+    /// Right-click on a messages tab: records the tab's topic as the copy
+    /// target for the context menu.
+    MessagesTabContext(segmented_button::Entity),
+    /// Wayland surface action for the messages tab bar's native context-menu
+    /// popups. Re-published by the update arm as `cosmic::Action::Surface`,
+    /// which the cosmic runtime intercepts to create or destroy popups.
+    Surface(cosmic::surface::Action<Message>),
     /// A messages table row was clicked.
     MessagesRowSelect(usize),
     /// Select all visible messages rows (Ctrl+A).
@@ -205,6 +218,9 @@ pub enum Message {
     MessagesScrollTable(Viewport),
     /// The messages search field changed.
     MessagesSearch(String),
+    /// The clear button of the messages search field was pressed: clears the
+    /// query and rebuilds the list.
+    MessagesSearchClear,
     /// The messages search field was submitted.
     MessagesSearchSubmit,
     /// The search scope dropdown changed.
@@ -264,6 +280,8 @@ pub enum Message {
     /// Copy the viewer's selected value, or the whole value when nothing is
     /// selected, to the clipboard.
     MessagesViewerCopyValue,
+    /// Copy the recorded context topic name to the clipboard.
+    CopyTopicName,
     /// Copy the selected messages to the clipboard in `format`.
     MessagesCopy(CopyFormat),
     /// Resend the selected messages to the broker (with or without keys).
@@ -445,6 +463,7 @@ impl cosmic::Application for AppModel {
             tasks: Vec::new(),
             show_tasks: false,
             status: None,
+            context_topic_name: None,
             window_size: (state.width as f32, state.height as f32),
         };
 
@@ -788,6 +807,14 @@ impl cosmic::Application for AppModel {
                 }
             }
 
+            Message::TopicsItemRightClick(entity) => {
+                let name = self
+                    .active_topics_state()
+                    .and_then(|state| state.table.item(entity))
+                    .map(|row| row.name.clone());
+                self.context_topic_name = name;
+            }
+
             Message::TopicsCategorySelect(category) => {
                 if let Some(state) = self.active_topics_state_mut() {
                     let mut ascending = true;
@@ -927,6 +954,20 @@ impl cosmic::Application for AppModel {
                 }
             }
 
+            Message::MessagesTabContext(entity) => {
+                let name = self
+                    .messages_tabs
+                    .data::<MessagesTabKey>(entity)
+                    .map(|key| key.topic_name.clone());
+                self.context_topic_name = name;
+            }
+
+            Message::Surface(action) => {
+                // Re-publish for the cosmic runtime, which creates or destroys
+                // the native popup surface (cosmic-files pattern).
+                return cosmic::task::message(cosmic::Action::Surface(action));
+            }
+
             Message::MessagesRowSelect(index) => {
                 // Row clicks carry no modifiers; resolve them from the
                 // globally tracked keyboard state (cosmic-files pattern).
@@ -1032,6 +1073,23 @@ impl cosmic::Application for AppModel {
                     state.search = query;
                     // Live search is applied client-side per keystroke.
                     state.rebuild();
+                }
+            }
+
+            Message::MessagesSearchClear => {
+                let cached = self
+                    .active_messages_state()
+                    .map(|state| !matches!(state.mode, MessagesMode::Live))
+                    .unwrap_or(false);
+                if let Some(state) = self.active_messages_state_mut() {
+                    state.search.clear();
+                    // Live search is applied client-side per keystroke.
+                    state.rebuild();
+                }
+                if cached {
+                    // Cached search is applied server-side on submit; redo the
+                    // fetch with the now-empty query.
+                    return self.fetch_messages();
                 }
             }
 
@@ -1256,6 +1314,11 @@ impl cosmic::Application for AppModel {
             Message::MessagesViewerSearch(query) => {
                 if let Some(state) = self.active_messages_state_mut() {
                     state.viewer_search = query;
+                    if state.viewer_search.is_empty() {
+                        // Nothing left to search: drop the stale match
+                        // highlight (search_next ignores empty queries).
+                        message_viewer::clear_highlight(&state.viewer_editor);
+                    }
                 }
             }
 
@@ -1313,6 +1376,16 @@ impl cosmic::Application for AppModel {
                 return Task::batch([
                     self.status_stop(Some(fl!("copied")), None),
                     cosmic::iced::clipboard::write(text),
+                ]);
+            }
+
+            Message::CopyTopicName => {
+                let Some(name) = self.context_topic_name.clone() else {
+                    return Task::none();
+                };
+                return Task::batch([
+                    self.status_stop(Some(fl!("copied")), None),
+                    cosmic::iced::clipboard::write(name),
                 ]);
             }
 
@@ -1822,7 +1895,29 @@ impl AppModel {
 
         let mut tab_bar = widget::tab_bar::horizontal(&self.messages_tabs)
             .on_activate(Message::MessagesTabActivate)
-            .on_close(Message::MessagesTabClose);
+            .on_close(Message::MessagesTabClose)
+            .on_context(Message::MessagesTabContext)
+            // One identical per-tab submenu: segmented_button's in-app draw
+            // indexes the menu children by tab position (one child per
+            // entity), and identity comes from the on_context message.
+            .context_menu(Some(menu::nav_context(
+                &std::collections::HashMap::new(),
+                self.messages_tabs
+                    .iter()
+                    .map(|_| {
+                        vec![menu::Item::Button(
+                            fl!("copy-topic-name"),
+                            None,
+                            MenuAction::CopyTopicName,
+                        )]
+                    })
+                    .collect::<Vec<_>>(),
+            )))
+            // Native Wayland popups position under the cursor; without this
+            // wiring the menu draws via segmented_button's in-app overlay,
+            // which misplaces it (the framework's nav_bar() wires the same).
+            .window_id_maybe(self.core.main_window_id())
+            .on_surface_action(|action| Message::Surface(action));
         // See view_topics: a distinct id prevents sharing tree state (and
         // its version-keyed maps) with the topics page's tab bar.
         tab_bar.set_id(widget::Id::new("krust-messages-tab-bar"));
@@ -2701,6 +2796,7 @@ pub enum MenuAction {
     CacheManager,
     Shortcuts,
     CopyViewerValue,
+    CopyTopicName,
     SelectAll,
     Quit,
 }
@@ -2718,6 +2814,7 @@ impl menu::action::MenuAction for MenuAction {
             MenuAction::CacheManager => Message::CacheManagerOpen,
             MenuAction::Shortcuts => Message::OpenDialog(DialogKind::Shortcuts),
             MenuAction::CopyViewerValue => Message::MessagesViewerCopyValue,
+            MenuAction::CopyTopicName => Message::CopyTopicName,
             MenuAction::SelectAll => Message::MessagesSelectAll,
             MenuAction::Quit => Message::Quit,
         }

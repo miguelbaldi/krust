@@ -16,7 +16,7 @@ use cosmic::iced::{
 use cosmic::widget::{self, icon, table};
 use cosmic::{Apply, Element};
 
-use crate::app::Message;
+use crate::app::{Message, MenuAction};
 use crate::backend::repository::{KrustTopic, KrustTopicCache};
 use crate::fl;
 
@@ -291,6 +291,17 @@ pub fn view(state: &TopicsTabState) -> Element<'_, Message> {
         .on_item_left_click(Message::TopicsItemSelect)
         .on_item_double_click(Message::TopicsOpenTopic)
         .on_category_left_click(Message::TopicsCategorySelect)
+        .on_item_right_click(Message::TopicsItemRightClick)
+        .item_context(|_row: &TopicRow| {
+            Some(widget::menu::items(
+                &std::collections::HashMap::new(),
+                vec![widget::menu::Item::Button(
+                    fl!("copy-topic-name"),
+                    None,
+                    MenuAction::CopyTopicName,
+                )],
+            ))
+        })
         .width(Length::Fixed(TOPICS_TABLE_WIDTH))
         .apply(Element::from);
 

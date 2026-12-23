@@ -54,9 +54,11 @@ pub fn view(state: &MessagesTabState) -> Element<'_, Message> {
             Some(_) => {
                 column = column.push(
                     widget::flex_row(vec![
-                        widget::text_input(fl!("search-value"), &state.viewer_search)
+                        widget::text_input::search_input(fl!("search-value"), &state.viewer_search)
                             .on_input(Message::MessagesViewerSearch)
                             .on_submit(|_| Message::MessagesViewerSearchNext)
+                            // Clearing the query is an input of the empty string.
+                            .on_clear(Message::MessagesViewerSearch(String::new()))
                             .width(Length::Fill)
                             .into(),
                         widget::button::standard(fl!("copy"))
@@ -152,6 +154,14 @@ pub fn search_next(editor: &Mutex<SyntaxEditor<'static, 'static>>, query: &str) 
     }
 
     // No match: clear any previous highlight.
+    editor.set_selection(Selection::None);
+}
+
+/// Clear the viewer's match highlight — the selection set by
+/// [`search_next`]. Called when the search query becomes empty, since
+/// `search_next` itself ignores empty queries.
+pub fn clear_highlight(editor: &Mutex<SyntaxEditor<'static, 'static>>) {
+    let mut editor = editor.lock().unwrap();
     editor.set_selection(Selection::None);
 }
 

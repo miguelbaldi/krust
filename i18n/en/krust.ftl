@@ -102,6 +102,7 @@ copy-csv = Copy as CSV
 copy-key-value = Copy key,value
 copy-value = Copy value
 copy-key = Copy key
+copy-topic-name = Copy topic name
 select-all = Select All
 resend-key-value = Resend message(s) with key/value
 resend-value = Resend message(s) with value only

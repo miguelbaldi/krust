@@ -155,6 +155,7 @@ fn shortcut_label(action: &MenuAction) -> String {
         MenuAction::Shortcuts => fl!("keyboard"),
         MenuAction::About => fl!("about"),
         MenuAction::CopyViewerValue => fl!("copy"),
+        MenuAction::CopyTopicName => fl!("copy-topic-name"),
         MenuAction::SelectAll => fl!("select-all"),
         MenuAction::Quit => fl!("quit"),
     }
