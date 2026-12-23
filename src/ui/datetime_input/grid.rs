@@ -63,7 +63,11 @@ pub(crate) fn first_grid_day(year: i32, month: u32) -> Date {
 /// the day grid for the given view month.
 pub(crate) fn grid_dates(year: i32, month: u32) -> [Date; GRID_COLS * GRID_ROWS] {
     let start = first_grid_day(year, month);
-    std::array::from_fn(|i| start.checked_add((i as i64).days()).expect("date within range"))
+    std::array::from_fn(|i| {
+        start
+            .checked_add((i as i64).days())
+            .expect("date within range")
+    })
 }
 
 /// Returns the view month preceding `(year, month)`.
@@ -195,6 +199,9 @@ mod tests {
             let center = Point::new(rect.center_x(), rect.center_y());
             assert_eq!(cell_at(center, grid, GRID_COLS, GRID_ROWS), Some(index));
         }
-        assert_eq!(cell_at(Point::new(0.0, 0.0), grid, GRID_COLS, GRID_ROWS), None);
+        assert_eq!(
+            cell_at(Point::new(0.0, 0.0), grid, GRID_COLS, GRID_ROWS),
+            None
+        );
     }
 }

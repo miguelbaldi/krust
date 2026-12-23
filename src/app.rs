@@ -1,4 +1,4 @@
-// Copyright (c) 2024, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
+// Copyright (c) 2026, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
 // this source code is governed by the GPL-3.0 license that can be
 // found in the COPYING file.
 
@@ -526,17 +526,18 @@ impl cosmic::Application for AppModel {
     /// Displays a dialog in the center of the application window when `Some`.
     fn dialog(&self) -> Option<Element<'_, Self::Message>> {
         match &self.dialog {
-            Some(DialogKind::AddConnection { .. }) => {
-                Some(connection_dialog::view(&self.connection_form, self.window_size.0))
-            }
-            Some(DialogKind::CreateTopic) => {
-                Some(create_topic_dialog::view(&self.create_topic_form, self.window_size.0))
-            }
-            Some(DialogKind::SendMessages) => {
-                self.send_form
-                    .as_ref()
-                    .map(|form| send_dialog::view(form, self.window_size.0))
-            }
+            Some(DialogKind::AddConnection { .. }) => Some(connection_dialog::view(
+                &self.connection_form,
+                self.window_size.0,
+            )),
+            Some(DialogKind::CreateTopic) => Some(create_topic_dialog::view(
+                &self.create_topic_form,
+                self.window_size.0,
+            )),
+            Some(DialogKind::SendMessages) => self
+                .send_form
+                .as_ref()
+                .map(|form| send_dialog::view(form, self.window_size.0)),
             Some(DialogKind::CacheSettings) => self
                 .cache_settings_form
                 .as_ref()

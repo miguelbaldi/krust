@@ -12,15 +12,21 @@ excludes:
   - \.editorconfig
   - README.*
   - LICENSE.*
+  - VERSION
+  - NIGHTLY
   - COPYING
   - gtksourceview-5
   - package
+  - i18n
   - target
   - libs
   - docker-*.yml
   - data
+  - docs
   - setup.iss
-  - .*\.(md|rst|txt|iss|desktop|svg|toml)
+  - .zed
+  - assets
+  - .*\.(md|rst|txt|iss|desktop|svg|toml|png|ico|xml|yml|log)
 change_in_place: true
 
 licenses:
@@ -31,7 +37,10 @@ licenses:
     authors:
       - name: Miguel A. Baldi Hörlle
         email: miguel@baldi.dev
-    auto_template: true
+    template: |
+      Copyright (c) [year], [name of author]. All rights reserved. Use of
+      this source code is governed by the [ident] license that can be
+      found in the COPYING file.
 
 # Define type of comment characters to apply based on file extensions.
 comments:

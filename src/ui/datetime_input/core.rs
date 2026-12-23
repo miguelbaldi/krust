@@ -1,6 +1,7 @@
 // Copyright (c) 2026, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
 // this source code is governed by the GPL-3.0 license that can be
 // found in the COPYING file.
+
 //! Internal core shared by [`DateInput`], [`TimeInput`], and
 //! [`DateTimeInput`].
 //!
@@ -19,17 +20,24 @@
 //! [`TimeInput`]: crate::TimeInput
 //! [`DateTimeInput`]: crate::DateTimeInput
 
-use jiff::{ToSpan, ZonedDateTime, civil::{Date, DateTime, Time}};
+use jiff::{
+    ToSpan, ZonedDateTime,
+    civil::{Date, DateTime, Time},
+};
 
 use cosmic::{
     Renderer,
     iced::core::{
-        Border, Shell, clipboard::Clipboard, layout::{self, Layout}, overlay,
-        renderer::{self, Renderer as _}, text::{self, Renderer as _},
+        Border, Shell,
+        clipboard::Clipboard,
+        layout::{self, Layout},
+        overlay,
+        renderer::{self, Renderer as _},
+        text::{self, Renderer as _},
         widget::{Tree, Widget, tree},
     },
     iced::{
-        Background, Color, Element, Length, Point, Rectangle, Size, Vector, Pixels, Shadow,
+        Background, Color, Element, Length, Pixels, Point, Rectangle, Shadow, Size, Vector,
         alignment, event::Event, keyboard, mouse,
     },
     theme::Theme,
@@ -655,11 +663,7 @@ impl<'a, Message> Picker<'a, Message> {
     }
 }
 
-fn clamp(
-    dt: DateTime,
-    min: Option<DateTime>,
-    max: Option<DateTime>,
-) -> DateTime {
+fn clamp(dt: DateTime, min: Option<DateTime>, max: Option<DateTime>) -> DateTime {
     let mut dt = dt;
     if let Some(min) = min
         && dt < min
@@ -703,7 +707,9 @@ where
     fn children(&self) -> Vec<Tree> {
         let formatted = self.mode.format(self.value);
         let inner = build_inner_text_input(&formatted);
-        vec![Tree::new(&inner as &dyn Widget<InternalMsg, Theme, Renderer>)]
+        vec![Tree::new(
+            &inner as &dyn Widget<InternalMsg, Theme, Renderer>,
+        )]
     }
 
     fn diff(&mut self, tree: &mut Tree) {
@@ -721,7 +727,9 @@ where
         // Ensure children vector has one entry
         if tree.children.is_empty() {
             let inner = build_inner_text_input(&state.text);
-            tree.children.push(Tree::new(&inner as &dyn Widget<InternalMsg, Theme, Renderer>));
+            tree.children.push(Tree::new(
+                &inner as &dyn Widget<InternalMsg, Theme, Renderer>,
+            ));
         }
         // Do NOT diff the child text_input — same as the NumberInput
         // (and iced ComboBox) pattern.
@@ -1125,10 +1133,8 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
     /// Whether any day of `year` is within the configured range (and
     /// the year is representable at all).
     fn year_enabled(&self, year: i32) -> bool {
-        let (Ok(start), Ok(end)) = (
-            Date::new(year as i16, 1, 1),
-            Date::new(year as i16, 12, 31),
-        ) else {
+        let (Ok(start), Ok(end)) = (Date::new(year as i16, 1, 1), Date::new(year as i16, 12, 31))
+        else {
             return false;
         };
 
@@ -1392,8 +1398,7 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
     }
 }
 
-impl<'a, 'b, Message> overlay::Overlay<Message, Theme, Renderer>
-    for PickerOverlay<'a, 'b, Message>
+impl<'a, 'b, Message> overlay::Overlay<Message, Theme, Renderer> for PickerOverlay<'a, 'b, Message>
 where
     Message: Clone + 'a,
 {

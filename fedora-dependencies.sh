@@ -1,10 +1,6 @@
 #!/bin/bash
-# Copyright (C) 2025 Miguel A. Baldi Hörlle <miguel@baldi.dev>
-# This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3.
-#
-# This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
-#
+# Copyright (c) 2025, 2026, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
+# this source code is governed by the GPL-3.0 license that can be
+# found in the COPYING file.
 
 dnf install cyrus-sasl-devel openssl-devel cmake glib2-devel gtk4-devel libadwaita-devel gtksourceview5-devel

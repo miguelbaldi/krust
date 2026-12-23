@@ -1,4 +1,4 @@
-// Copyright (c) 2024, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
+// Copyright (c) 2026, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
 // this source code is governed by the GPL-3.0 license that can be
 // found in the COPYING file.
 
@@ -92,7 +92,9 @@ pub fn element<'a>(
             }
             widget::dialog()
                 .title(fl!("keyboard"))
-                .width(Length::Fixed((window_width * SHORTCUTS_WIDTH_RATIO).round()))
+                .width(Length::Fixed(
+                    (window_width * SHORTCUTS_WIDTH_RATIO).round(),
+                ))
                 .control(rows)
                 .primary_action(ok_button())
                 .into()

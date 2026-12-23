@@ -1,4 +1,4 @@
-// Copyright (c) 2024, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
+// Copyright (c) 2026, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
 // this source code is governed by the GPL-3.0 license that can be
 // found in the COPYING file.
 
@@ -10,9 +10,9 @@ use cosmic::Element;
 use cosmic::iced::{Alignment, Length};
 use cosmic::widget::{self, icon};
 use jiff::{
+    Timestamp, ZonedDateTime,
     civil::{DateTime, Time},
     tz::TimeZone,
-    Timestamp, ZonedDateTime,
 };
 
 use crate::app::Message;
@@ -267,9 +267,7 @@ pub fn view(form: &CacheSettingsForm, window_width: f32) -> Element<'_, Message>
                     .align_y(Alignment::Center)
                     .push(widget::text(fl!("from-date")).width(Length::Fill))
                     .push(DateTimeInput::new(form.date_time).on_change(|value| {
-                        Message::CacheSettingsForm(CacheSettingsFormMessage::DateTimeChanged(
-                            value,
-                        ))
+                        Message::CacheSettingsForm(CacheSettingsFormMessage::DateTimeChanged(value))
                     })),
             );
         }

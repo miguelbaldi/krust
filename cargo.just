@@ -1,3 +1,7 @@
+# Copyright (c) 2026, Miguel A. Baldi Hörlle <miguel@baldi.dev>. All rights reserved. Use of
+# this source code is governed by the GPL-3.0 license that can be
+# found in the COPYING file.
+
 # Compile with debug profile
 [no-cd]
 build-debug *args:
