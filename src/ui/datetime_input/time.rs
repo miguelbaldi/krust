@@ -5,8 +5,10 @@
 //! A time input field with an hour/minute picker popup.
 //!
 //! [`TimeInput`] is a controlled text field for a [`Time`] using the
-//! 24-hour `HH:MM` format. The trailing clock trigger opens a popup
-//! with scrollable hour and minute columns; the value can also be
+//! 24-hour `HH:MM` format, or `HH:MM:SS` when
+//! [`show_seconds`](TimeInput::show_seconds) is enabled. The trailing
+//! clock trigger opens a popup with scrollable hour and minute columns
+//! (plus a second column when seconds are shown); the value can also be
 //! edited by typing (including minutes that are not on the configured
 //! [`minute_step`](TimeInput::minute_step)).
 
@@ -31,7 +33,10 @@ fn dummy_date() -> Date {
 ///
 /// The consumer holds a [`Time`] value and receives a new one through
 /// [`on_change`](Self::on_change) whenever a valid time is typed or
-/// picked from the popup. Seconds are always zero.
+/// picked from the popup. Seconds are shown and edited only when
+/// [`show_seconds`](Self::show_seconds) is enabled; without it the
+/// `HH:MM` format applies and incoming seconds are ignored in the
+/// display.
 pub struct TimeInput<'a, Message> {
     inner: Picker<'a, Message>,
 }
@@ -57,6 +62,17 @@ impl<'a, Message> TimeInput<'a, Message> {
     /// entered by typing.
     pub fn minute_step(mut self, step: u32) -> Self {
         self.inner = self.inner.minute_step(step);
+        self
+    }
+
+    /// Shows and edits seconds (default: `false`).
+    ///
+    /// When enabled, the field uses the `HH:MM:SS` format and the popup
+    /// gains a third scrollable column of seconds (00–59). Typed values
+    /// that omit `:SS` are accepted as `:00`. The default field width grows
+    /// to fit the longer format unless `.width()` is set explicitly.
+    pub fn show_seconds(mut self, show: bool) -> Self {
+        self.inner = self.inner.show_seconds(show);
         self
     }
 

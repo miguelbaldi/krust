@@ -54,26 +54,50 @@ use super::{grid, style};
 pub(crate) enum Mode {
     /// Calendar date (`YYYY-MM-DD`).
     Date,
-    /// Time of day (`HH:MM`, 24-hour).
+    /// Time of day (`HH:MM[:SS]`, 24-hour).
     Time,
-    /// Date and time (`YYYY-MM-DD HH:MM`).
+    /// Date and time (`YYYY-MM-DD HH:MM[:SS]`).
     DateTime,
 }
 
 impl Mode {
-    fn format_str(self) -> &'static str {
+    fn format_str(self, seconds: bool) -> &'static str {
         match self {
             Self::Date => "%Y-%m-%d",
-            Self::Time => "%H:%M",
-            Self::DateTime => "%Y-%m-%d %H:%M",
+            Self::Time => {
+                if seconds {
+                    "%H:%M:%S"
+                } else {
+                    "%H:%M"
+                }
+            }
+            Self::DateTime => {
+                if seconds {
+                    "%Y-%m-%d %H:%M:%S"
+                } else {
+                    "%Y-%m-%d %H:%M"
+                }
+            }
         }
     }
 
-    fn max_len(self) -> usize {
+    fn max_len(self, seconds: bool) -> usize {
         match self {
             Self::Date => 10,
-            Self::Time => 5,
-            Self::DateTime => 16,
+            Self::Time => {
+                if seconds {
+                    8
+                } else {
+                    5
+                }
+            }
+            Self::DateTime => {
+                if seconds {
+                    19
+                } else {
+                    16
+                }
+            }
         }
     }
 
@@ -94,29 +118,58 @@ impl Mode {
         matches!(self, Self::Time | Self::DateTime)
     }
 
-    fn default_width(self) -> f32 {
+    fn default_width(self, seconds: bool) -> f32 {
         match self {
             Self::Date => 150.0,
-            Self::Time => 110.0,
-            Self::DateTime => 210.0,
+            Self::Time => {
+                if seconds {
+                    137.0
+                } else {
+                    110.0
+                }
+            }
+            Self::DateTime => {
+                if seconds {
+                    237.0
+                } else {
+                    210.0
+                }
+            }
         }
     }
 
-    fn format(self, dt: DateTime) -> String {
-        dt.strftime(self.format_str()).to_string()
+    fn format(self, dt: DateTime, seconds: bool) -> String {
+        dt.strftime(self.format_str(seconds)).to_string()
     }
 
     /// Parses `text` into a full date-time, taking the missing
     /// component (if any) from `base`.
-    fn parse(self, text: &str, base: DateTime) -> Option<DateTime> {
+    fn parse(self, text: &str, base: DateTime, seconds: bool) -> Option<DateTime> {
         match self {
-            Self::Date => Date::strptime(self.format_str(), text)
+            Self::Date => Date::strptime(self.format_str(seconds), text)
                 .ok()
                 .map(|d| base.time().to_datetime(d)),
-            Self::Time => Time::strptime(self.format_str(), text)
+            Self::Time => {
+                let t = Time::strptime(self.format_str(seconds), text)
+                    .ok()
+                    .or_else(|| {
+                        if seconds {
+                            Time::strptime(self.format_str(false), text).ok()
+                        } else {
+                            None
+                        }
+                    });
+                t.map(|t| t.to_datetime(base.date()))
+            }
+            Self::DateTime => DateTime::strptime(self.format_str(seconds), text)
                 .ok()
-                .map(|t| t.to_datetime(base.date())),
-            Self::DateTime => DateTime::strptime(self.format_str(), text).ok(),
+                .or_else(|| {
+                    if seconds {
+                        DateTime::strptime(self.format_str(false), text).ok()
+                    } else {
+                        None
+                    }
+                }),
         }
     }
 }
@@ -146,14 +199,16 @@ const CHEVRON_W: f32 = 28.0;
 const WEEKDAY_H: f32 = 20.0;
 /// Vertical gap between popup sections.
 const SECTION_GAP: f32 = 8.0;
-/// Height of the "Hour"/"Minute" column labels.
+/// Height of the "Hour"/"Minute"/"Second" column labels.
 const TIME_LABEL_H: f32 = 16.0;
-/// Height of one hour/minute list item.
+/// Height of one hour/minute/second list item.
 const TIME_ITEM_H: f32 = 24.0;
-/// Number of items visible at once in the hour/minute columns.
+/// Number of items visible at once in the hour/minute/second columns.
 const TIME_VISIBLE_ITEMS: usize = 7;
 /// Number of selectable hours.
 const HOUR_COUNT: usize = 24;
+/// Number of selectable seconds.
+const SECOND_COUNT: usize = 60;
 /// Width of the scrollbar at the right edge of a time column.
 const SCROLLBAR_W: f32 = 4.0;
 /// Inset of the scrollbar from the column edges.
@@ -170,7 +225,7 @@ fn calendar_height() -> f32 {
     HEADER_H + WEEKDAY_H + grid::GRID_ROWS as f32 * CELL_H
 }
 
-/// Height of the visible part of an hour/minute column.
+/// Height of the visible part of an hour/minute/second column.
 fn time_viewport_height() -> f32 {
     TIME_VISIBLE_ITEMS as f32 * TIME_ITEM_H
 }
@@ -267,29 +322,45 @@ fn calendar_body(origin: Point) -> Rectangle {
 struct TimeRegions {
     hour_label: Rectangle,
     minute_label: Rectangle,
+    second_label: Option<Rectangle>,
     hour_col: Rectangle,
     minute_col: Rectangle,
+    second_col: Option<Rectangle>,
 }
 
-fn time_regions(origin: Point) -> TimeRegions {
-    let col_w = CONTENT_WIDTH / 2.0;
+fn time_regions(origin: Point, seconds: bool) -> TimeRegions {
+    let col_w = if seconds {
+        CONTENT_WIDTH / 3.0
+    } else {
+        CONTENT_WIDTH / 2.0
+    };
 
     let hour_label = Rectangle::new(origin, Size::new(col_w, TIME_LABEL_H));
     let minute_label = Rectangle::new(
         Point::new(origin.x + col_w, origin.y),
         Size::new(col_w, TIME_LABEL_H),
     );
+    let second_label = seconds.then(|| {
+        Rectangle::new(
+            Point::new(origin.x + col_w * 2.0, origin.y),
+            Size::new(col_w, TIME_LABEL_H),
+        )
+    });
 
     let cols_y = origin.y + TIME_LABEL_H;
     let col_size = Size::new(col_w, time_viewport_height());
     let hour_col = Rectangle::new(Point::new(origin.x, cols_y), col_size);
     let minute_col = Rectangle::new(Point::new(origin.x + col_w, cols_y), col_size);
+    let second_col =
+        seconds.then(|| Rectangle::new(Point::new(origin.x + col_w * 2.0, cols_y), col_size));
 
     TimeRegions {
         hour_label,
         minute_label,
+        second_label,
         hour_col,
         minute_col,
+        second_col,
     }
 }
 
@@ -377,11 +448,12 @@ enum CalendarView {
     Years,
 }
 
-/// One of the two scrollable time columns.
+/// One of the three scrollable time columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TimeColumn {
     Hour,
     Minute,
+    Second,
 }
 
 /// An interactive target of the calendar section, resolved from a
@@ -480,6 +552,8 @@ struct State {
     hour_scroll: f32,
     /// Scroll offset of the minute column, in pixels.
     minute_scroll: f32,
+    /// Scroll offset of the second column, in pixels.
+    second_scroll: f32,
     /// The in-progress left-button press, if any.
     pressed: Option<Pressed>,
 }
@@ -489,6 +563,7 @@ impl State {
         match column {
             TimeColumn::Hour => self.hour_scroll,
             TimeColumn::Minute => self.minute_scroll,
+            TimeColumn::Second => self.second_scroll,
         }
     }
 
@@ -496,6 +571,7 @@ impl State {
         match column {
             TimeColumn::Hour => &mut self.hour_scroll,
             TimeColumn::Minute => &mut self.minute_scroll,
+            TimeColumn::Second => &mut self.second_scroll,
         }
     }
 
@@ -566,7 +642,9 @@ pub(crate) struct Picker<'a, Message> {
     max: Option<DateTime>,
     today: Option<Date>,
     minute_step: u32,
+    show_seconds: bool,
     width: Length,
+    width_set: bool,
     variant: Variant,
     roundness: Option<Roundness>,
     class: StyleFn<'a>,
@@ -582,7 +660,9 @@ impl<'a, Message> Picker<'a, Message> {
             max: None,
             today: None,
             minute_step: 1,
-            width: Length::Fixed(mode.default_width()),
+            show_seconds: false,
+            width: Length::Fixed(mode.default_width(false)),
+            width_set: false,
             variant: Variant::default(),
             roundness: None,
             class: Box::new(style::default),
@@ -614,13 +694,22 @@ impl<'a, Message> Picker<'a, Message> {
         self
     }
 
-    /// Initial scroll offsets centering `edit`'s hour and minute in
-    /// their columns.
-    fn initial_scrolls(&self, edit: DateTime) -> (f32, f32) {
+    pub(crate) fn show_seconds(mut self, show: bool) -> Self {
+        self.show_seconds = show;
+        if !self.width_set {
+            self.width = Length::Fixed(self.mode.default_width(show));
+        }
+        self
+    }
+
+    /// Initial scroll offsets centering `edit`'s hour, minute, and
+    /// second in their columns.
+    fn initial_scrolls(&self, edit: DateTime) -> (f32, f32, f32) {
         let hour = centered_scroll(edit.time().hour() as usize, HOUR_COUNT);
         let count = minute_count(self.minute_step);
         let index = ((edit.time().minute() as u32 / self.minute_step) as usize).min(count - 1);
-        (hour, centered_scroll(index, count))
+        let second = centered_scroll(edit.time().second() as usize, SECOND_COUNT);
+        (hour, centered_scroll(index, count), second)
     }
 
     /// The date to mark as "today": the override if set, otherwise the
@@ -631,6 +720,7 @@ impl<'a, Message> Picker<'a, Message> {
 
     pub(crate) fn width(mut self, width: Length) -> Self {
         self.width = width;
+        self.width_set = true;
         self
     }
 
@@ -659,7 +749,8 @@ impl<'a, Message> Picker<'a, Message> {
 
     /// Validates the entire string: allowed characters and length.
     fn is_valid_text(&self, text: &str) -> bool {
-        text.len() <= self.mode.max_len() && text.chars().all(|c| self.mode.is_allowed_char(c))
+        text.len() <= self.mode.max_len(self.show_seconds)
+            && text.chars().all(|c| self.mode.is_allowed_char(c))
     }
 }
 
@@ -687,9 +778,9 @@ where
     }
 
     fn state(&self) -> tree::State {
-        let (hour_scroll, minute_scroll) = self.initial_scrolls(self.value);
+        let (hour_scroll, minute_scroll, second_scroll) = self.initial_scrolls(self.value);
         tree::State::new(State {
-            text: self.mode.format(self.value),
+            text: self.mode.format(self.value, self.show_seconds),
             is_valid: true,
             focused: false,
             open: false,
@@ -700,12 +791,13 @@ where
             today: self.today_or_now(),
             hour_scroll,
             minute_scroll,
+            second_scroll,
             pressed: None,
         })
     }
 
     fn children(&self) -> Vec<Tree> {
-        let formatted = self.mode.format(self.value);
+        let formatted = self.mode.format(self.value, self.show_seconds);
         let inner = build_inner_text_input(&formatted);
         vec![Tree::new(
             &inner as &dyn Widget<InternalMsg, Theme, Renderer>,
@@ -717,7 +809,7 @@ where
 
         // If not focused, sync text with the current value
         if !state.focused {
-            let formatted = self.mode.format(self.value);
+            let formatted = self.mode.format(self.value, self.show_seconds);
             if state.text != formatted {
                 state.text = formatted;
                 state.is_valid = true;
@@ -801,15 +893,16 @@ where
             let state = tree.state.downcast_mut::<State>();
             if !state.open {
                 state.open = true;
-                let parsed = self.mode.parse(&state.text, self.value);
+                let parsed = self.mode.parse(&state.text, self.value, self.show_seconds);
                 state.edit = self.clamp(parsed.unwrap_or(self.value));
                 state.view = CalendarView::Days;
                 state.view_year = state.edit.date().year() as i32;
                 state.view_month = state.edit.date().month() as u32;
                 state.today = self.today_or_now();
-                let (hour_scroll, minute_scroll) = self.initial_scrolls(state.edit);
+                let (hour_scroll, minute_scroll, second_scroll) = self.initial_scrolls(state.edit);
                 state.hour_scroll = hour_scroll;
                 state.minute_scroll = minute_scroll;
+                state.second_scroll = second_scroll;
                 state.pressed = None;
                 shell.invalidate_layout();
                 shell.request_redraw();
@@ -868,7 +961,9 @@ where
                     // Try to parse and validate
                     if state.text.is_empty() {
                         state.is_valid = true; // empty is acceptable while typing
-                    } else if let Some(parsed) = self.mode.parse(&state.text, self.value) {
+                    } else if let Some(parsed) =
+                        self.mode.parse(&state.text, self.value, self.show_seconds)
+                    {
                         if self.in_range(parsed) {
                             state.is_valid = true;
                             state.edit = parsed;
@@ -888,16 +983,18 @@ where
                 }
                 InternalMsg::Submit => {
                     // On Enter: clamp and commit
-                    if let Some(parsed) = self.mode.parse(&state.text, self.value) {
+                    if let Some(parsed) =
+                        self.mode.parse(&state.text, self.value, self.show_seconds)
+                    {
                         let clamped = self.clamp(parsed);
-                        state.text = self.mode.format(clamped);
+                        state.text = self.mode.format(clamped, self.show_seconds);
                         state.is_valid = true;
                         if let Some(on_change) = &self.on_change {
                             shell.publish((on_change)(clamped));
                         }
                     } else {
                         // Revert to current value
-                        state.text = self.mode.format(self.value);
+                        state.text = self.mode.format(self.value, self.show_seconds);
                         state.is_valid = true;
                     }
                     shell.request_redraw();
@@ -908,16 +1005,18 @@ where
                 InternalMsg::Unfocused => {
                     state.focused = false;
                     // Blur-commit: clamp and publish, or revert invalid text.
-                    if let Some(parsed) = self.mode.parse(&state.text, self.value) {
+                    if let Some(parsed) =
+                        self.mode.parse(&state.text, self.value, self.show_seconds)
+                    {
                         let clamped = self.clamp(parsed);
-                        state.text = self.mode.format(clamped);
+                        state.text = self.mode.format(clamped, self.show_seconds);
                         state.is_valid = true;
                         if let Some(on_change) = &self.on_change {
                             shell.publish((on_change)(clamped));
                         }
                     } else {
                         // Invalid text — revert
-                        state.text = self.mode.format(self.value);
+                        state.text = self.mode.format(self.value, self.show_seconds);
                         state.is_valid = true;
                     }
                     shell.request_redraw();
@@ -1071,6 +1170,7 @@ where
             min: self.min,
             max: self.max,
             minute_step: self.minute_step,
+            show_seconds: self.show_seconds,
             state,
             field_bounds,
         })))
@@ -1086,6 +1186,7 @@ struct PickerOverlay<'a, 'b, Message> {
     min: Option<DateTime>,
     max: Option<DateTime>,
     minute_step: u32,
+    show_seconds: bool,
     state: &'b mut State,
     field_bounds: Rectangle,
 }
@@ -1147,6 +1248,7 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
         match column {
             TimeColumn::Hour => HOUR_COUNT,
             TimeColumn::Minute => minute_count(self.minute_step),
+            TimeColumn::Second => SECOND_COUNT,
         }
     }
 
@@ -1160,6 +1262,7 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
                 let step = self.minute_step as i8;
                 (minute % step == 0).then_some((minute / step) as usize)
             }
+            TimeColumn::Second => Some(self.state.edit.time().second() as usize),
         }
     }
 
@@ -1172,12 +1275,23 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
     fn pick_time(&mut self, column: TimeColumn, index: usize, shell: &mut Shell<'_, Message>) {
         let time = self.state.edit.time();
         let date = self.state.edit.date();
-        let (hour, minute) = match column {
-            TimeColumn::Hour => (index as i8, time.minute()),
-            TimeColumn::Minute => (time.hour(), (index as u32 * self.minute_step) as i8),
+        // Seconds survive hour/minute picks only when they are shown.
+        let secs = if self.show_seconds { time.second() } else { 0 };
+        let (hour, minute, second) = match column {
+            TimeColumn::Hour => (index as i8, time.minute(), secs),
+            TimeColumn::Minute => (time.hour(), (index as u32 * self.minute_step) as i8, secs),
+            TimeColumn::Second => (time.hour(), time.minute(), index as i8),
         };
-        self.state.edit = DateTime::new(date.year(), date.month(), date.day(), hour, minute, 0, 0)
-            .expect("hour in 0..24 and minute in 0..60");
+        self.state.edit = DateTime::new(
+            date.year(),
+            date.month(),
+            date.day(),
+            hour,
+            minute,
+            second,
+            0,
+        )
+        .expect("hour in 0..24 and minute/second in 0..60");
         self.commit(shell);
     }
 
@@ -1185,7 +1299,7 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
     /// text, and publishes `on_change`.
     fn commit(&mut self, shell: &mut Shell<'_, Message>) {
         self.state.edit = clamp(self.state.edit, self.min, self.max);
-        self.state.text = self.mode.format(self.state.edit);
+        self.state.text = self.mode.format(self.state.edit, self.show_seconds);
         self.state.is_valid = true;
         if let Some(on_change) = self.on_change {
             shell.publish(on_change(self.state.edit));
@@ -1312,12 +1426,16 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
     /// scrollbar drag or arms an item press (which selects on release
     /// or becomes a content drag once moved).
     fn time_press(&mut self, pos: Point, bounds: Rectangle) {
-        let regions = time_regions(self.time_origin(bounds));
+        let regions = time_regions(self.time_origin(bounds), self.show_seconds);
 
         for (column, col) in [
-            (TimeColumn::Hour, regions.hour_col),
-            (TimeColumn::Minute, regions.minute_col),
-        ] {
+            Some((TimeColumn::Hour, regions.hour_col)),
+            Some((TimeColumn::Minute, regions.minute_col)),
+            regions.second_col.map(|r| (TimeColumn::Second, r)),
+        ]
+        .into_iter()
+        .flatten()
+        {
             if !col.contains(pos) {
                 continue;
             }
@@ -1358,10 +1476,14 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
         bounds: Rectangle,
         shell: &mut Shell<'_, Message>,
     ) {
-        let regions = time_regions(self.time_origin(bounds));
+        let regions = time_regions(self.time_origin(bounds), self.show_seconds);
         let col = match column {
-            TimeColumn::Hour => regions.hour_col,
-            TimeColumn::Minute => regions.minute_col,
+            TimeColumn::Hour => Some(regions.hour_col),
+            TimeColumn::Minute => Some(regions.minute_col),
+            TimeColumn::Second => regions.second_col,
+        };
+        let Some(col) = col else {
+            return;
         };
 
         if !col.contains(pos) {
@@ -1377,10 +1499,14 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
 
     /// Updates a column's scroll offset from a scrollbar drag.
     fn drag_scroll(&mut self, column: TimeColumn, grab: f32, pos: Point, bounds: Rectangle) {
-        let regions = time_regions(self.time_origin(bounds));
+        let regions = time_regions(self.time_origin(bounds), self.show_seconds);
         let col = match column {
-            TimeColumn::Hour => regions.hour_col,
-            TimeColumn::Minute => regions.minute_col,
+            TimeColumn::Hour => Some(regions.hour_col),
+            TimeColumn::Minute => Some(regions.minute_col),
+            TimeColumn::Second => regions.second_col,
+        };
+        let Some(col) = col else {
+            return;
         };
 
         let count = self.item_count(column);
@@ -1543,11 +1669,15 @@ where
                 if self.mode.has_time()
                     && let Some(pos) = cursor.position()
                 {
-                    let regions = time_regions(self.time_origin(bounds));
+                    let regions = time_regions(self.time_origin(bounds), self.show_seconds);
                     for (column, col) in [
-                        (TimeColumn::Hour, regions.hour_col),
-                        (TimeColumn::Minute, regions.minute_col),
-                    ] {
+                        Some((TimeColumn::Hour, regions.hour_col)),
+                        Some((TimeColumn::Minute, regions.minute_col)),
+                        regions.second_col.map(|r| (TimeColumn::Second, r)),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
                         if col.contains(pos) {
                             let dy = match delta {
                                 mouse::ScrollDelta::Lines { y, .. } => y * TIME_ITEM_H,
@@ -1667,11 +1797,15 @@ where
         }
 
         if self.mode.has_time() {
-            let regions = time_regions(self.time_origin(bounds));
+            let regions = time_regions(self.time_origin(bounds), self.show_seconds);
             for (column, col) in [
-                (TimeColumn::Hour, regions.hour_col),
-                (TimeColumn::Minute, regions.minute_col),
-            ] {
+                Some((TimeColumn::Hour, regions.hour_col)),
+                Some((TimeColumn::Minute, regions.minute_col)),
+                regions.second_col.map(|r| (TimeColumn::Second, r)),
+            ]
+            .into_iter()
+            .flatten()
+            {
                 if !col.contains(pos) {
                     continue;
                 }
@@ -1908,7 +2042,7 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
         text_size: Pixels,
         label_size: Pixels,
     ) {
-        let regions = time_regions(self.time_origin(bounds));
+        let regions = time_regions(self.time_origin(bounds), self.show_seconds);
 
         fill_label(
             renderer,
@@ -1924,11 +2058,18 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
             label_size,
             style.label_color,
         );
+        if let Some(label) = regions.second_label {
+            fill_label(renderer, "Second", label, label_size, style.label_color);
+        }
 
         for (column, col) in [
-            (TimeColumn::Hour, regions.hour_col),
-            (TimeColumn::Minute, regions.minute_col),
-        ] {
+            Some((TimeColumn::Hour, regions.hour_col)),
+            Some((TimeColumn::Minute, regions.minute_col)),
+            regions.second_col.map(|r| (TimeColumn::Second, r)),
+        ]
+        .into_iter()
+        .flatten()
+        {
             self.draw_time_column(renderer, style, column, col, cursor, text_size);
         }
     }
@@ -1984,6 +2125,7 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
                 let value = match column {
                     TimeColumn::Hour => index as u32,
                     TimeColumn::Minute => index as u32 * self.minute_step,
+                    TimeColumn::Second => index as u32,
                 };
                 draw_pick_cell(
                     renderer,
@@ -2016,8 +2158,8 @@ impl<'a, 'b, Message> PickerOverlay<'a, 'b, Message> {
 
 // -- Drawing helpers --
 
-/// Draws a selectable cell (month, year, hour, or minute): selected
-/// fill, hover background, and range-aware text color.
+/// Draws a selectable cell (month, year, hour, minute, or second):
+/// selected fill, hover background, and range-aware text color.
 #[allow(clippy::too_many_arguments)]
 fn draw_pick_cell(
     renderer: &mut Renderer,
@@ -2218,10 +2360,12 @@ mod tests {
     #[test]
     fn date_mode_formats_and_parses_iso_date() {
         let value = dt(2024, 3, 15, 9, 5);
-        assert_eq!(Mode::Date.format(value), "2024-03-15");
+        assert_eq!(Mode::Date.format(value, false), "2024-03-15");
 
         let base = dt(2020, 1, 2, 13, 45);
-        let parsed = Mode::Date.parse("2024-03-15", base).expect("valid date");
+        let parsed = Mode::Date
+            .parse("2024-03-15", base, false)
+            .expect("valid date");
         assert_eq!(parsed.date(), value.date());
         // The time component is inherited from the base.
         assert_eq!(parsed.time(), base.time());
@@ -2230,10 +2374,10 @@ mod tests {
     #[test]
     fn time_mode_formats_and_parses_24h_time() {
         let value = dt(2024, 3, 15, 14, 30);
-        assert_eq!(Mode::Time.format(value), "14:30");
+        assert_eq!(Mode::Time.format(value, false), "14:30");
 
         let base = dt(2020, 1, 2, 13, 45);
-        let parsed = Mode::Time.parse("14:30", base).expect("valid time");
+        let parsed = Mode::Time.parse("14:30", base, false).expect("valid time");
         assert_eq!(parsed.time(), value.time());
         // The date component is inherited from the base.
         assert_eq!(parsed.date(), base.date());
@@ -2242,10 +2386,52 @@ mod tests {
     #[test]
     fn datetime_mode_round_trips() {
         let value = dt(2024, 3, 15, 14, 30);
-        assert_eq!(Mode::DateTime.format(value), "2024-03-15 14:30");
+        assert_eq!(Mode::DateTime.format(value, false), "2024-03-15 14:30");
 
         let parsed = Mode::DateTime
-            .parse("2024-03-15 14:30", value)
+            .parse("2024-03-15 14:30", value, false)
+            .expect("valid date-time");
+        assert_eq!(parsed, value);
+    }
+
+    #[test]
+    fn time_mode_formats_and_parses_with_seconds() {
+        let value = DateTime::new(2024, 3, 15, 14, 30, 45, 0).expect("valid date-time");
+        assert_eq!(Mode::Time.format(value, true), "14:30:45");
+
+        let base = dt(2020, 1, 2, 13, 45);
+        let parsed = Mode::Time
+            .parse("14:30:45", base, true)
+            .expect("valid time");
+        assert_eq!(parsed.time().hour(), 14);
+        assert_eq!(parsed.time().minute(), 30);
+        assert_eq!(parsed.time().second(), 45);
+        // The date component is inherited from the base.
+        assert_eq!(parsed.date(), base.date());
+    }
+
+    #[test]
+    fn seconds_parse_falls_back_without_seconds() {
+        let base = dt(2020, 1, 2, 13, 45);
+        let parsed = Mode::Time
+            .parse("14:30", base, true)
+            .expect("fallback parse");
+        assert_eq!(parsed.time(), jiff::civil::time(14, 30, 0, 0));
+
+        let value = DateTime::new(2024, 3, 15, 14, 30, 45, 0).expect("valid date-time");
+        let parsed = Mode::DateTime
+            .parse("2024-03-15 14:30", value, true)
+            .expect("fallback parse");
+        assert_eq!(parsed.time(), jiff::civil::time(14, 30, 0, 0));
+    }
+
+    #[test]
+    fn datetime_mode_formats_and_parses_with_seconds() {
+        let value = DateTime::new(2024, 3, 15, 14, 30, 45, 0).expect("valid date-time");
+        assert_eq!(Mode::DateTime.format(value, true), "2024-03-15 14:30:45");
+
+        let parsed = Mode::DateTime
+            .parse("2024-03-15 14:30:45", value, true)
             .expect("valid date-time");
         assert_eq!(parsed, value);
     }
@@ -2253,9 +2439,10 @@ mod tests {
     #[test]
     fn parse_rejects_malformed_text() {
         let base = dt(2024, 1, 1, 0, 0);
-        assert!(Mode::Date.parse("not-a-date", base).is_none());
-        assert!(Mode::Time.parse("not-a-time", base).is_none());
-        assert!(Mode::DateTime.parse("garbage", base).is_none());
+        assert!(Mode::Date.parse("not-a-date", base, false).is_none());
+        assert!(Mode::Time.parse("not-a-time", base, false).is_none());
+        assert!(Mode::DateTime.parse("garbage", base, false).is_none());
+        assert!(Mode::Time.parse("not-a-time", base, true).is_none());
     }
 
     #[test]

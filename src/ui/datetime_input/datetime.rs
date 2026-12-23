@@ -5,9 +5,11 @@
 //! A combined date-and-time input field with a picker popup.
 //!
 //! [`DateTimeInput`] is a controlled text field for a [`DateTime`] using
-//! the `YYYY-MM-DD HH:MM` format. The trailing trigger opens a single
-//! popup combining a month calendar with scrollable hour and minute
-//! columns; the value can also be edited by typing.
+//! the `YYYY-MM-DD HH:MM` format, or `YYYY-MM-DD HH:MM:SS` when
+//! [`show_seconds`](DateTimeInput::show_seconds) is enabled. The trailing
+//! trigger opens a single popup combining a month calendar with
+//! scrollable hour and minute columns (plus a second column when seconds
+//! are shown); the value can also be edited by typing.
 
 use std::ops::RangeInclusive;
 
@@ -25,7 +27,10 @@ use super::style::{Roundness, Style, Variant};
 ///
 /// The consumer holds a [`DateTime`] value and receives a new one
 /// through [`on_change`](Self::on_change) whenever a valid date-time is
-/// typed or picked from the popup. Seconds are always zero.
+/// typed or picked from the popup. Seconds are shown and edited only
+/// when [`show_seconds`](Self::show_seconds) is enabled; without it the
+/// `YYYY-MM-DD HH:MM` format applies and incoming seconds are ignored in
+/// the display.
 pub struct DateTimeInput<'a, Message> {
     inner: Picker<'a, Message>,
 }
@@ -70,6 +75,18 @@ impl<'a, Message> DateTimeInput<'a, Message> {
     /// entered by typing.
     pub fn minute_step(mut self, step: u32) -> Self {
         self.inner = self.inner.minute_step(step);
+        self
+    }
+
+    /// Shows and edits seconds (default: `false`).
+    ///
+    /// When enabled, the field uses the `YYYY-MM-DD HH:MM:SS` date-time
+    /// format and the popup gains a third scrollable column of seconds
+    /// (00–59). Typed values that omit `:SS` are accepted as `:00`. The
+    /// default field width grows to fit the longer format unless
+    /// `.width()` is set explicitly.
+    pub fn show_seconds(mut self, show: bool) -> Self {
+        self.inner = self.inner.show_seconds(show);
         self
     }
 

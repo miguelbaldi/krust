@@ -266,9 +266,15 @@ pub fn view(form: &CacheSettingsForm, window_width: f32) -> Element<'_, Message>
                     .spacing(spacing.space_s)
                     .align_y(Alignment::Center)
                     .push(widget::text(fl!("from-date")).width(Length::Fill))
-                    .push(DateTimeInput::new(form.date_time).on_change(|value| {
-                        Message::CacheSettingsForm(CacheSettingsFormMessage::DateTimeChanged(value))
-                    })),
+                    .push(
+                        DateTimeInput::new(form.date_time)
+                            .show_seconds(true)
+                            .on_change(|value| {
+                                Message::CacheSettingsForm(
+                                    CacheSettingsFormMessage::DateTimeChanged(value),
+                                )
+                            }),
+                    ),
             );
         }
         FetchMode::All => {}

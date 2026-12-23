@@ -9,17 +9,20 @@
 //!
 //! - [`DateInput`] — a [`jiff::civil::Date`] field (`YYYY-MM-DD`) with a
 //!   calendar picker popup.
-//! - [`TimeInput`] — a [`jiff::civil::Time`] field (`HH:MM`, 24-hour) with an
-//!   hour/minute picker popup.
+//! - [`TimeInput`] — a [`jiff::civil::Time`] field (`HH:MM`, 24-hour; with
+//!   optional `:SS` seconds via `show_seconds`) with an hour/minute picker
+//!   popup.
 //! - [`DateTimeInput`] — a [`jiff::civil::DateTime`] field
-//!   (`YYYY-MM-DD HH:MM`) combining both pickers in one popup.
+//!   (`YYYY-MM-DD HH:MM`, with optional `:SS` seconds via `show_seconds`)
+//!   combining both pickers in one popup.
 //!
 //! All three are thin public wrappers around the same internal `Picker`
 //! widget: a text field (wrapping libcosmic's built-in `text_input`) with a
 //! trailing trigger that opens a popup overlay. The popup shows a calendar
-//! grid, an hour/minute grid, or both, depending on the internal mode. Values
-//! are carried internally as [`jiff::civil::DateTime`]; the wrappers convert
-//! from/to [`jiff::civil::Date`] and [`jiff::civil::Time`].
+//! grid, an hour/minute grid (with an optional third second column), or
+//! both, depending on the internal mode. Values are carried internally as
+//! [`jiff::civil::DateTime`]; the wrappers convert from/to
+//! [`jiff::civil::Date`] and [`jiff::civil::Time`].
 //!
 //! The popup panel is styled through the shared [`Style`], [`StyleFn`], and
 //! [`default`] style function exposed by this module.
