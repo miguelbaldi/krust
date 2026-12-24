@@ -2,8 +2,6 @@
 // this source code is governed by the GPL-3.0 license that can be
 // found in the COPYING file.
 
-#![windows_subsystem = "windows"]
-
 mod app;
 mod backend;
 mod i18n;

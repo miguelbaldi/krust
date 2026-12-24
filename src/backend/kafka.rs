@@ -116,24 +116,43 @@ impl Partitioner for KeyPartitioner {
         partition_cnt: i32,
         is_partition_available: impl Fn(i32) -> bool,
     ) -> i32 {
+        // [send-diag] Temporary instrumentation for the Windows by-key bug;
+        // remove once the root cause is confirmed.
+        info!(
+            "[send-diag] partitioner called: key={:?} ({} bytes), partition_cnt={partition_cnt}",
+            key.map(String::from_utf8_lossy),
+            key.map_or(0, |k| k.len()),
+        );
         if partition_cnt <= 0 {
+            warn!("[send-diag] partition_cnt <= 0 -> PARTITION_UA");
             return PARTITION_UA;
         }
         let cnt = partition_cnt as usize;
         let start = match key {
             Some(k) if !k.is_empty() => {
-                ((murmur2(k) & 0x7fff_ffff) % partition_cnt as u32) as usize
+                let hash = murmur2(k);
+                let masked = hash & 0x7fff_ffff;
+                let idx = (masked % partition_cnt as u32) as usize;
+                info!("[send-diag] murmur2={hash} (0x{hash:08x}), masked={masked}, start={idx}");
+                idx
             }
-            _ => rand::thread_rng().gen_range(0..cnt),
+            _ => {
+                let idx = rand::thread_rng().gen_range(0..cnt);
+                info!("[send-diag] keyless message -> random start={idx}");
+                idx
+            }
         };
         // Bounded scan for the first partition with an active leader,
         // starting at `start`.
         for offset in 0..cnt {
             let idx = (start + offset) % cnt;
             if is_partition_available(idx as i32) {
+                info!("[send-diag] selected partition={idx} after {offset} probe(s)");
                 return idx as i32;
             }
+            warn!("[send-diag] partition {idx}: no active leader");
         }
+        warn!("[send-diag] no partition has an active leader -> PARTITION_UA");
         PARTITION_UA
     }
 }
@@ -151,8 +170,16 @@ impl ProducerContext<KeyPartitioner> for SendContext {
     type DeliveryOpaque = ();
 
     fn delivery(&self, delivery_result: &DeliveryResult<'_>, _opaque: ()) {
-        if let Err((error, _)) = delivery_result {
-            warn!("Message delivery failed: {}", error);
+        // [send-diag] Temporary instrumentation for the Windows by-key bug;
+        // remove once the root cause is confirmed.
+        match delivery_result {
+            Ok(message) => info!(
+                "[send-diag] delivered: topic={} partition={} offset={}",
+                message.topic(),
+                message.partition(),
+                message.offset()
+            ),
+            Err((error, _)) => warn!("[send-diag] delivery failed: {error}"),
         }
     }
 
@@ -384,6 +411,14 @@ impl KafkaBackend {
                 kheaders = kheaders.insert(header);
             }
             let key = message.key.clone().unwrap_or_default();
+            // [send-diag] Temporary instrumentation for the Windows by-key
+            // bug; remove once the root cause is confirmed.
+            info!(
+                "[send-diag] enqueue #{}: key_len={}, explicit_partition={:?}",
+                idx + 1,
+                key.len(),
+                message.partition
+            );
             let mut record = BaseRecord::to(topic)
                 .payload(&message.value)
                 .key(&key)
@@ -405,8 +440,20 @@ impl KafkaBackend {
         if total > 0 {
             // Wait for enqueued messages to be delivered before the producer is
             // dropped (delivery failures are logged by SendContext::delivery).
+            // [send-diag] Temporary instrumentation for the Windows by-key bug;
+            // remove once the root cause is confirmed.
+            let started = Instant::now();
+            info!("[send-diag] flush: waiting for {total} message(s) on {topic}");
             if let Err(error) = producer.flush(Duration::from_secs(30)) {
-                warn!("[send_messages] waiting for delivery timed out: {}", error);
+                warn!(
+                    "[send-diag] flush error after {:?} for {total} message(s) on {topic}: {error}",
+                    started.elapsed()
+                );
+            } else {
+                info!(
+                    "[send-diag] flush ok: {total} message(s) in {:?}",
+                    started.elapsed()
+                );
             }
         }
         if total == 0
