@@ -131,9 +131,14 @@ pub fn format_timestamp(ms: i64, formatter: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Collapse newlines to spaces and truncate to 40 characters (krust semantics).
+/// Collapse line breaks (LF, CRLF and CR) to single spaces.
+fn collapse_line_breaks(value: &str) -> String {
+    value.replace("\r\n", "\n").replace(['\r', '\n'], " ")
+}
+
+/// Collapse line breaks to spaces and truncate to 40 characters (krust semantics).
 fn display_key(value: &str) -> String {
-    let collapsed = value.replace('\n', " ");
+    let collapsed = collapse_line_breaks(value);
     if collapsed.chars().count() >= 40 {
         format!("{}...", collapsed.chars().take(40).collect::<String>())
     } else {
@@ -141,9 +146,9 @@ fn display_key(value: &str) -> String {
     }
 }
 
-/// Collapse newlines to spaces for table display.
+/// Collapse line breaks to spaces for table display.
 fn display_value(value: &str) -> String {
-    value.replace('\n', " ")
+    collapse_line_breaks(value)
 }
 
 /// The format used when copying the selected messages to the clipboard.
