@@ -15,7 +15,6 @@ use cosmic::iced::widget::{
 };
 use cosmic::iced::{Alignment, Event, Length, Subscription, event, futures, keyboard, window};
 use cosmic::prelude::*;
-use cosmic::widget::Widget as _;
 use cosmic::widget::context_drawer;
 use cosmic::widget::menu::action::MenuAction as _;
 use cosmic::widget::{self, about::About, icon, menu, nav_bar, segmented_button, table};
@@ -1866,20 +1865,11 @@ impl AppModel {
             return widget::text(fl!("page-topics")).into();
         };
 
-        let mut tab_bar =
-            widget::tab_bar::horizontal(&self.topics_tabs).on_activate(Message::TopicsTabActivate);
-        // A stable, distinct id keeps iced from position-matching this tab
-        // bar's tree state with the messages page's tab bar (same tree
-        // position, different model). Sharing one state across two models
-        // desynchronizes libcosmic's version-keyed paragraph/text-hash maps
-        // — slotmap silently drops entities whose version is older than the
-        // slot's — and its draw then panics with "invalid SecondaryMap key
-        // used" once the versions diverge (e.g. after a tab is closed and
-        // reopened, bumping its slot version).
-        tab_bar.set_id(widget::Id::new("krust-topics-tab-bar"));
-
         widget::column::with_capacity(2)
-            .push(tab_bar)
+            .push(crate::ui::tab_bar::topics_bar(
+                &self.topics_tabs,
+                &self.connections,
+            ))
             .push(topics::view(state))
             .height(Length::Fill)
             .into()
@@ -1905,37 +1895,12 @@ impl AppModel {
             return widget::text(fl!("page-messages")).into();
         };
 
-        let mut tab_bar = widget::tab_bar::horizontal(&self.messages_tabs)
-            .on_activate(Message::MessagesTabActivate)
-            .on_close(Message::MessagesTabClose)
-            .on_context(Message::MessagesTabContext)
-            // One identical per-tab submenu: segmented_button's in-app draw
-            // indexes the menu children by tab position (one child per
-            // entity), and identity comes from the on_context message.
-            .context_menu(Some(menu::nav_context(
-                &std::collections::HashMap::new(),
-                self.messages_tabs
-                    .iter()
-                    .map(|_| {
-                        vec![menu::Item::Button(
-                            fl!("copy-topic-name"),
-                            None,
-                            MenuAction::CopyTopicName,
-                        )]
-                    })
-                    .collect::<Vec<_>>(),
-            )))
-            // Native Wayland popups position under the cursor; without this
-            // wiring the menu draws via segmented_button's in-app overlay,
-            // which misplaces it (the framework's nav_bar() wires the same).
-            .window_id_maybe(self.core.main_window_id())
-            .on_surface_action(Message::Surface);
-        // See view_topics: a distinct id prevents sharing tree state (and
-        // its version-keyed maps) with the topics page's tab bar.
-        tab_bar.set_id(widget::Id::new("krust-messages-tab-bar"));
-
         widget::column::with_capacity(2)
-            .push(tab_bar)
+            .push(crate::ui::tab_bar::messages_bar(
+                &self.messages_tabs,
+                &self.connections,
+                self.core.main_window_id(),
+            ))
             .push(messages::view(state))
             .height(Length::Fill)
             .into()

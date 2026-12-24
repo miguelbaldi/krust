@@ -21,6 +21,7 @@ pub mod messages;
 pub mod send_dialog;
 pub mod settings_dialog;
 pub mod status_bar;
+pub mod tab_bar;
 pub mod task_manager;
 pub mod text_box;
 pub mod topics;
