@@ -287,7 +287,7 @@ pub enum Message {
     /// Resend the selected messages to the broker (with or without keys).
     MessagesResend { with_key: bool },
     /// The resend of the selected messages finished.
-    MessagesResent,
+    MessagesResent { failed: usize },
     /// Open the send messages dialog for the active topic.
     MessagesOpenSendDialog,
     /// A control message from the send messages dialog.
@@ -295,7 +295,7 @@ pub enum Message {
     /// The partition list of the send dialog topic was fetched.
     SendPartitionsLoaded(Vec<i32>),
     /// The send messages operation finished.
-    SendFinished { multiple: bool },
+    SendFinished { multiple: bool, failed: usize },
     /// Open the cache settings dialog for the active topic.
     MessagesOpenCacheSettings,
     /// A control message from the cache settings dialog.
@@ -1448,14 +1448,20 @@ impl cosmic::Application for AppModel {
                 self.status_show(Some(fl!("resending")), None);
 
                 return cosmic::task::future(async move {
-                    KafkaBackend::new(&connection)
+                    let failed = KafkaBackend::new(&connection)
                         .send_messages(&topic_name, &messages, Some(task))
                         .await;
-                    Message::MessagesResent
+                    Message::MessagesResent { failed }
                 });
             }
 
-            Message::MessagesResent => {
+            Message::MessagesResent { failed } => {
+                if failed > 0 {
+                    return self.status_stop(
+                        Some(fl!("send-failed", count = (failed as i64))),
+                        Some(status_bar::StatusBarMode::Error),
+                    );
+                }
                 return self.status_stop(Some(fl!("messages-resent")), None);
             }
 
@@ -1483,7 +1489,13 @@ impl cosmic::Application for AppModel {
                 }
             }
 
-            Message::SendFinished { multiple } => {
+            Message::SendFinished { multiple, failed } => {
+                if failed > 0 {
+                    return self.status_stop(
+                        Some(fl!("send-failed", count = (failed as i64))),
+                        Some(status_bar::StatusBarMode::Error),
+                    );
+                }
                 let text = if multiple {
                     fl!("messages-sent")
                 } else {
@@ -2547,10 +2559,10 @@ impl AppModel {
         self.status_show(Some(fl!("sending-messages")), None);
 
         cosmic::task::future(async move {
-            KafkaBackend::new(&connection)
+            let failed = KafkaBackend::new(&connection)
                 .send_messages(&topic_name, &messages, Some(task))
                 .await;
-            Message::SendFinished { multiple }
+            Message::SendFinished { multiple, failed }
         })
     }
 

@@ -23,8 +23,8 @@ use tokio::sync::mpsc::{self, Receiver, Sender};
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::AtomicIsize;
 use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicIsize, AtomicUsize};
 use std::time::{Duration, Instant};
 use tracing::{debug, info, trace, warn};
 
@@ -114,54 +114,39 @@ impl Partitioner for KeyPartitioner {
         _topic_name: &str,
         key: Option<&[u8]>,
         partition_cnt: i32,
-        is_partition_available: impl Fn(i32) -> bool,
+        _is_partition_available: impl Fn(i32) -> bool,
     ) -> i32 {
-        // [send-diag] Temporary instrumentation for the Windows by-key bug;
-        // remove once the root cause is confirmed.
-        info!(
-            "[send-diag] partitioner called: key={:?} ({} bytes), partition_cnt={partition_cnt}",
-            key.map(String::from_utf8_lossy),
-            key.map_or(0, |k| k.len()),
-        );
         if partition_cnt <= 0 {
-            warn!("[send-diag] partition_cnt <= 0 -> PARTITION_UA");
             return PARTITION_UA;
         }
         let cnt = partition_cnt as usize;
-        let start = match key {
+        match key {
             Some(k) if !k.is_empty() => {
-                let hash = murmur2(k);
-                let masked = hash & 0x7fff_ffff;
-                let idx = (masked % partition_cnt as u32) as usize;
-                info!("[send-diag] murmur2={hash} (0x{hash:08x}), masked={masked}, start={idx}");
-                idx
+                // Java DefaultPartitioner: (murmur2(key) & 0x7fffffff) % numPartitions.
+                //
+                // `is_partition_available` is deliberately ignored: on a freshly
+                // created producer no toppar has joined a broker connection yet, so
+                // it reports every partition unavailable (observed on Windows,
+                // 2026-12-24). Returning PARTITION_UA there parks the message in
+                // librdkafka's unassigned queue until `message.timeout.ms` kills it
+                // with MessageTimedOut. A message enqueued for a concrete partition
+                // is produced as soon as that partition's leader becomes known.
+                let masked = murmur2(k) & 0x7fff_ffff;
+                (masked % partition_cnt as u32) as i32
             }
-            _ => {
-                let idx = rand::thread_rng().gen_range(0..cnt);
-                info!("[send-diag] keyless message -> random start={idx}");
-                idx
-            }
-        };
-        // Bounded scan for the first partition with an active leader,
-        // starting at `start`.
-        for offset in 0..cnt {
-            let idx = (start + offset) % cnt;
-            if is_partition_available(idx as i32) {
-                info!("[send-diag] selected partition={idx} after {offset} probe(s)");
-                return idx as i32;
-            }
-            warn!("[send-diag] partition {idx}: no active leader");
+            // Keyless messages keep the random placement.
+            _ => rand::thread_rng().gen_range(0..cnt) as i32,
         }
-        warn!("[send-diag] no partition has an active leader -> PARTITION_UA");
-        PARTITION_UA
     }
 }
 
 /// Producer context registering [`KeyPartitioner`]. Delivery failures are
-/// logged here; `send_messages` waits for delivery via `flush` before the
+/// logged here and counted in `failed`, so `send_messages` can report them
+/// to the UI; `send_messages` waits for delivery via `flush` before the
 /// producer is dropped.
 struct SendContext {
     partitioner: KeyPartitioner,
+    failed: Arc<AtomicUsize>,
 }
 
 impl ClientContext for SendContext {}
@@ -170,16 +155,9 @@ impl ProducerContext<KeyPartitioner> for SendContext {
     type DeliveryOpaque = ();
 
     fn delivery(&self, delivery_result: &DeliveryResult<'_>, _opaque: ()) {
-        // [send-diag] Temporary instrumentation for the Windows by-key bug;
-        // remove once the root cause is confirmed.
-        match delivery_result {
-            Ok(message) => info!(
-                "[send-diag] delivered: topic={} partition={} offset={}",
-                message.topic(),
-                message.partition(),
-                message.offset()
-            ),
-            Err((error, _)) => warn!("[send-diag] delivery failed: {error}"),
+        if let Err((error, _)) = delivery_result {
+            self.failed.fetch_add(1, Ordering::Relaxed);
+            warn!("delivery failed: {error}");
         }
     }
 
@@ -281,9 +259,13 @@ impl KafkaBackend {
         }
         .to_owned()
     }
-    fn producer(&self) -> Result<ThreadedProducer<SendContext, KeyPartitioner>, KafkaError> {
+    fn producer(
+        &self,
+        failed: Arc<AtomicUsize>,
+    ) -> Result<ThreadedProducer<SendContext, KeyPartitioner>, KafkaError> {
         let context = SendContext {
             partitioner: KeyPartitioner,
+            failed,
         };
         self.create_config().create_with_context(context)
     }
@@ -390,18 +372,27 @@ impl KafkaBackend {
         }
         partitions
     }
+    /// Sends messages to a topic and returns how many failed to enqueue or
+    /// deliver.
+    ///
+    /// A successful `flush` does not mean delivered: failures are counted via
+    /// the counter shared with [`SendContext`].
     pub async fn send_messages(
         &self,
         topic: &String,
         messages: &[KrustMessage],
         task: Option<Task>,
-    ) {
+    ) -> usize {
         info!("[send_messages] creating producer for topic {}", topic);
-        let producer = self.producer().expect("Producer creation failed");
+        let failed = Arc::new(AtomicUsize::new(0));
+        let producer = self
+            .producer(failed.clone())
+            .expect("Producer creation failed");
 
         debug!("[send_messages] producer created");
         let total = messages.len();
         let mut last_progress = f64::NEG_INFINITY;
+        let mut enqueue_failed = 0;
         for (idx, message) in messages.iter().enumerate() {
             let mut kheaders = OwnedHeaders::new();
             for h in message.headers.clone().iter() {
@@ -411,14 +402,6 @@ impl KafkaBackend {
                 kheaders = kheaders.insert(header);
             }
             let key = message.key.clone().unwrap_or_default();
-            // [send-diag] Temporary instrumentation for the Windows by-key
-            // bug; remove once the root cause is confirmed.
-            info!(
-                "[send-diag] enqueue #{}: key_len={}, explicit_partition={:?}",
-                idx + 1,
-                key.len(),
-                message.partition
-            );
             let mut record = BaseRecord::to(topic)
                 .payload(&message.value)
                 .key(&key)
@@ -429,6 +412,7 @@ impl KafkaBackend {
                 record = record.partition(partition);
             }
             if let Err((error, _)) = producer.send(record) {
+                enqueue_failed += 1;
                 warn!("[send_messages] failed to enqueue message: {}", error);
             }
             trace!("Message sent, index {}", idx);
@@ -439,21 +423,10 @@ impl KafkaBackend {
         }
         if total > 0 {
             // Wait for enqueued messages to be delivered before the producer is
-            // dropped (delivery failures are logged by SendContext::delivery).
-            // [send-diag] Temporary instrumentation for the Windows by-key bug;
-            // remove once the root cause is confirmed.
-            let started = Instant::now();
-            info!("[send-diag] flush: waiting for {total} message(s) on {topic}");
+            // dropped (delivery failures are logged and counted by
+            // SendContext::delivery).
             if let Err(error) = producer.flush(Duration::from_secs(30)) {
-                warn!(
-                    "[send-diag] flush error after {:?} for {total} message(s) on {topic}: {error}",
-                    started.elapsed()
-                );
-            } else {
-                info!(
-                    "[send-diag] flush ok: {total} message(s) in {:?}",
-                    started.elapsed()
-                );
+                warn!("flush failed for {total} message(s) on {topic}: {error}");
             }
         }
         if total == 0
@@ -464,6 +437,7 @@ impl KafkaBackend {
                 fraction: 1.0,
             });
         }
+        failed.load(Ordering::Relaxed) + enqueue_failed
     }
 
     pub async fn topic_message_count(
@@ -1239,20 +1213,40 @@ mod tests {
     }
 
     #[test]
-    fn key_partitioner_falls_back_to_random_and_handles_unavailable() {
+    fn key_partitioner_places_by_hash_ignoring_availability() {
         let partitioner = KeyPartitioner;
-        // No key (None or empty) → random among available; here only 2 is.
-        for _ in 0..100 {
-            assert_eq!(partitioner.partition("topic", None, 4, |i| i == 2), 2);
-            assert_eq!(partitioner.partition("topic", Some(b""), 4, |i| i == 2), 2);
-        }
-        // No available partition, or no partitions → PARTITION_UA.
+        // Regression test for the Windows "By key" bug: on a freshly created
+        // producer the availability callback reports no partition as available
+        // (no toppar has joined a broker yet). The partitioner must still
+        // return a concrete partition; PARTITION_UA parks the message in
+        // librdkafka's unassigned queue until MessageTimedOut kills it.
+        let expected = ((murmur2(b"k") & 0x7fff_ffff) % 4) as i32;
         assert_eq!(
             partitioner.partition("topic", Some(b"k"), 4, |_| false),
-            PARTITION_UA
+            expected
         );
         assert_eq!(
-            partitioner.partition("topic", None, 0, |_| false),
+            partitioner.partition("topic", Some(b"k"), 4, |_| true),
+            expected
+        );
+        // Keyless messages (None or empty) get a random partition in range.
+        let mut counts = [0usize; 4];
+        for _ in 0..200 {
+            let p = partitioner.partition("topic", None, 4, |_| false);
+            assert!((0..4).contains(&p));
+            counts[p as usize] += 1;
+        }
+        assert!(
+            counts.iter().filter(|&&c| c > 0).count() > 1,
+            "keyless messages should spread across partitions"
+        );
+        for _ in 0..50 {
+            let p = partitioner.partition("topic", Some(b""), 4, |_| false);
+            assert!((0..4).contains(&p));
+        }
+        // No partitions → PARTITION_UA.
+        assert_eq!(
+            partitioner.partition("topic", Some(b"k"), 0, |_| false),
             PARTITION_UA
         );
     }

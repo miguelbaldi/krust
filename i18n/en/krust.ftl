@@ -129,6 +129,11 @@ messages-one-per-line = Messages in the area below, one key and/or value per lin
 sending-messages = Sending messages...
 message-sent = Message sent!
 messages-sent = Messages sent!
+send-failed =
+    { $count ->
+        [one] Failed to send { $count } message.
+       *[other] Failed to send { $count } messages.
+    }
 
 ## Cache settings dialog
 status = Status
