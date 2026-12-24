@@ -1,7 +1,7 @@
 # KRust
 
 [![License: GPL v3+](https://img.shields.io/badge/License-GPL%20v3%2B-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-[![Build](https://img.shields.io/github/actions/workflow/status/miguelbaldi/krust/build.yml?branch=main&label=Build&style=flat)](https://github.com/miguelbaldi/krust/actions)
+[![Build](https://img.shields.io/github/actions/workflow/status/miguelbaldi/krust/build.yml?branch=libcosmic&label=Build&style=flat)](https://github.com/miguelbaldi/krust/actions)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange.svg)](https://www.rust-lang.org/tools/install)
 [![Downloads](https://img.shields.io/badge/Downloads-Linux%20tarball%2C%20Windows%20installer-blue)](https://github.com/miguelbaldi/krust/releases)
 
