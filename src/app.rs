@@ -17,6 +17,7 @@ use cosmic::iced::{Alignment, Event, Length, Subscription, event, futures, keybo
 use cosmic::prelude::*;
 use cosmic::widget::context_drawer;
 use cosmic::widget::menu::action::MenuAction as _;
+use cosmic::widget::toaster::{Toast, ToastId, Toasts};
 use cosmic::widget::{self, about::About, icon, menu, nav_bar, segmented_button, table};
 use cosmic_text::Edit as _;
 
@@ -52,7 +53,7 @@ use crate::ui::send_dialog::{self, SendForm, SendFormMessage};
 use crate::ui::settings_dialog;
 use crate::ui::text_box;
 use crate::ui::topics::{self, TopicCategory, TopicRow, TopicsTabState};
-use crate::ui::{status_bar, task_manager};
+use crate::ui::{status, task_manager};
 use tokio_util::sync::CancellationToken;
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
@@ -113,8 +114,11 @@ pub struct AppModel {
     tasks: Vec<task_manager::TaskState>,
     /// Whether the task list in the sidebar is expanded.
     show_tasks: bool,
-    /// Status bar state; `None` while idle, when the row is hidden.
-    status: Option<status_bar::State>,
+    /// Start marker of the current operation; its elapsed duration rides on
+    /// the operation's completion toast.
+    status: status::State,
+    /// Transient status messages, shown as toasts floating over the window.
+    toasts: Toasts<Message>,
     /// Last known window size, persisted on exit.
     window_size: (f32, f32),
 }
@@ -137,8 +141,8 @@ pub enum Message {
     /// The keyboard modifiers changed; tracked globally so modifier-based
     /// row clicks (ctrl/shift selection) can be resolved.
     ModifiersChanged(keyboard::Modifiers),
-    /// Hide the status banner after its linger timeout.
-    StatusHideBanner,
+    /// A status toast was dismissed, manually or after its duration.
+    CloseToast(ToastId),
     /// Open a dialog.
     OpenDialog(DialogKind),
     /// Close the current dialog.
@@ -461,7 +465,8 @@ impl cosmic::Application for AppModel {
             dialog: None,
             tasks: Vec::new(),
             show_tasks: false,
-            status: None,
+            status: status::State::new(),
+            toasts: Toasts::new(Message::CloseToast),
             context_topic_name: None,
             window_size: (state.width as f32, state.height as f32),
         };
@@ -587,7 +592,7 @@ impl cosmic::Application for AppModel {
             Page::Messages => self.view_messages(),
         };
 
-        let mut column = widget::column::with_capacity(2)
+        let column = widget::column::with_capacity(2)
             .push(
                 widget::row::with_capacity(2)
                     .push(self.view_sidebar())
@@ -597,11 +602,7 @@ impl cosmic::Application for AppModel {
             .width(Length::Fill)
             .height(Length::Fill);
 
-        if let Some(status) = &self.status {
-            column = column.push(status_bar::view(status));
-        }
-
-        column.into()
+        cosmic::widget::toaster::toaster(&self.toasts, column)
     }
 
     /// Register subscriptions for this application.
@@ -697,10 +698,7 @@ impl cosmic::Application for AppModel {
                 self.tasks.retain(|task| task.task.id != id);
                 if self.tasks.is_empty() {
                     self.show_tasks = false;
-                    // krust keeps the elapsed duration visible after the last task.
-                    if let Some(status) = &mut self.status {
-                        status.stop_with_info(None, None);
-                    }
+                    self.status.stop();
                 }
             }
 
@@ -721,10 +719,8 @@ impl cosmic::Application for AppModel {
                 self.modifiers = modifiers;
             }
 
-            Message::StatusHideBanner => {
-                if let Some(status) = &mut self.status {
-                    status.hide_banner();
-                }
+            Message::CloseToast(id) => {
+                self.toasts.remove(id);
             }
 
             Message::OpenDialog(dialog) => {
@@ -902,7 +898,7 @@ impl cosmic::Application for AppModel {
             } => {
                 let hide = self.status_stop(
                     Some(format!("{}: {message}", fl!("problem-listing-topics"))),
-                    Some(status_bar::StatusBarMode::Error),
+                    Some(status::StatusMode::Error),
                 );
                 self.dialog = Some(DialogKind::Error(message));
                 if disconnect {
@@ -918,11 +914,9 @@ impl cosmic::Application for AppModel {
             } => match error {
                 None => {
                     self.dialog = None;
-                    self.status_show(
-                        Some(fl!("topic-created")),
-                        Some(status_bar::StatusBarMode::Info),
-                    );
-                    return self.refresh_topics(connection_id);
+                    let shown = self
+                        .status_show(Some(fl!("topic-created")), Some(status::StatusMode::Info));
+                    return Task::batch([shown, self.refresh_topics(connection_id)]);
                 }
                 Some(message) => {
                     self.dialog = Some(DialogKind::Error(message));
@@ -1239,7 +1233,7 @@ impl cosmic::Application for AppModel {
                 if let Some(state) = self.messages_states.get_mut(&(connection_id, topic_name)) {
                     state.fetching = false;
                 }
-                return self.status_stop(Some(message), Some(status_bar::StatusBarMode::Error));
+                return self.status_stop(Some(message), Some(status::StatusMode::Error));
             }
 
             Message::MessagesGotoPage => {
@@ -1444,21 +1438,24 @@ impl cosmic::Application for AppModel {
                 let task =
                     BackendTask::new(TaskVariant::SendMessages, Some(topic_name.clone()), None);
                 emit_task(TaskEvent::AddTask(task.clone()));
-                self.status_show(Some(fl!("resending")), None);
+                let shown = self.status_show(Some(fl!("resending")), None);
 
-                return cosmic::task::future(async move {
-                    let failed = KafkaBackend::new(&connection)
-                        .send_messages(&topic_name, &messages, Some(task))
-                        .await;
-                    Message::MessagesResent { failed }
-                });
+                return Task::batch([
+                    shown,
+                    cosmic::task::future(async move {
+                        let failed = KafkaBackend::new(&connection)
+                            .send_messages(&topic_name, &messages, Some(task))
+                            .await;
+                        Message::MessagesResent { failed }
+                    }),
+                ]);
             }
 
             Message::MessagesResent { failed } => {
                 if failed > 0 {
                     return self.status_stop(
                         Some(fl!("send-failed", count = (failed as i64))),
-                        Some(status_bar::StatusBarMode::Error),
+                        Some(status::StatusMode::Error),
                     );
                 }
                 return self.status_stop(Some(fl!("messages-resent")), None);
@@ -1492,7 +1489,7 @@ impl cosmic::Application for AppModel {
                 if failed > 0 {
                     return self.status_stop(
                         Some(fl!("send-failed", count = (failed as i64))),
-                        Some(status_bar::StatusBarMode::Error),
+                        Some(status::StatusMode::Error),
                     );
                 }
                 let text = if multiple {
@@ -1786,7 +1783,7 @@ impl AppModel {
             .push(widget::divider::horizontal::light())
             .push(widget::scrollable(connections_list).height(Length::Fill))
             .push(task_manager::view(&self.tasks, self.show_tasks))
-            .width(Length::Fixed(280.0))
+            .width(Length::Fixed(400.0))
             .height(Length::Fill)
             .into()
     }
@@ -1797,14 +1794,7 @@ impl AppModel {
             TaskEvent::AddTask(task) => {
                 self.tasks.push(task_manager::TaskState::new(task));
                 self.show_tasks = true;
-                match &mut self.status {
-                    Some(status) => status.start(),
-                    None => {
-                        let mut status = status_bar::State::new();
-                        status.start();
-                        self.status = Some(status);
-                    }
-                }
+                self.status.start();
                 Task::none()
             }
             TaskEvent::Progress { id, fraction } => {
@@ -2218,19 +2208,22 @@ impl AppModel {
             topic: state.topic.clone(),
         };
 
-        self.status_show(Some(fl!("counting-messages")), None);
+        let shown = self.status_show(Some(fl!("counting-messages")), None);
 
-        cosmic::task::future(async move {
-            let total = MessagesWorker::new()
-                .count_messages(&request)
-                .await
-                .unwrap_or_default();
-            Message::MessagesTotalCounted {
-                connection_id,
-                topic_name,
-                total,
-            }
-        })
+        Task::batch([
+            shown,
+            cosmic::task::future(async move {
+                let total = MessagesWorker::new()
+                    .count_messages(&request)
+                    .await
+                    .unwrap_or_default();
+                Message::MessagesTotalCounted {
+                    connection_id,
+                    topic_name,
+                    total,
+                }
+            }),
+        ])
     }
 
     /// Change the cached page by `delta`, clamped to the valid range, then
@@ -2288,38 +2281,53 @@ impl AppModel {
         self.update_title()
     }
 
-    /// Show the status banner, creating the state when idle.
-    fn status_show(&mut self, text: Option<String>, mode: Option<status_bar::StatusBarMode>) {
-        match &mut self.status {
-            Some(status) => status.start_with_info(text, mode),
-            None => {
-                let mut status = status_bar::State::new();
-                status.start_with_info(text, mode);
-                self.status = Some(status);
-            }
+    /// Mark the operation as started and push the optional message as a
+    /// toast.
+    fn status_show(
+        &mut self,
+        text: Option<String>,
+        mode: Option<status::StatusMode>,
+    ) -> Task<cosmic::Action<Message>> {
+        self.status.start();
+        match text {
+            Some(text) => self.push_toast(text, mode),
+            None => Task::none(),
         }
     }
 
-    /// Stop the status banner with lingering info; a no-op when idle. When a
-    /// banner is shown, this schedules [`Message::StatusHideBanner`] after the
-    /// linger timeout, mirroring krust's `timeout_add_once(2s, LateHide)`.
+    /// Finish the operation: the elapsed duration is appended to the optional
+    /// completion message before it is pushed as a toast.
     fn status_stop(
         &mut self,
         text: Option<String>,
-        mode: Option<status_bar::StatusBarMode>,
+        mode: Option<status::StatusMode>,
     ) -> Task<cosmic::Action<Message>> {
-        let shown = self
-            .status
-            .as_mut()
-            .is_some_and(|status| status.stop_with_info(text, mode));
-        if shown {
-            cosmic::task::future(async move {
-                tokio::time::sleep(LINGER).await;
-                Message::StatusHideBanner
-            })
-        } else {
-            Task::none()
+        let elapsed = self.status.elapsed();
+        self.status.stop();
+        match text {
+            Some(text) => {
+                let text = match elapsed {
+                    Some(elapsed) => format!("{text} — Took {elapsed}"),
+                    None => text,
+                };
+                self.push_toast(text, mode)
+            }
+            None => Task::none(),
         }
+    }
+
+    /// Push a status message as a toast. Toasts carry no severity styling,
+    /// so error modes keep the banner's "Error: " prefix.
+    fn push_toast(
+        &mut self,
+        text: String,
+        mode: Option<status::StatusMode>,
+    ) -> Task<cosmic::Action<Message>> {
+        let text = match mode {
+            Some(status::StatusMode::Error) => format!("Error: {text}"),
+            _ => text,
+        };
+        self.toasts.push(Toast::new(text)).map(Into::into)
     }
 
     /// List the topics of a connection into its tab.
@@ -2333,30 +2341,33 @@ impl AppModel {
             return Task::none();
         };
 
-        self.status_show(Some(fl!("connecting")), None);
+        let shown = self.status_show(Some(fl!("connecting")), None);
 
-        cosmic::task::future(async move {
-            let backend = KafkaBackend::new(&connection);
-            match backend.list_topics().await {
-                Ok(topics) => Message::TopicsListed {
-                    connection_id,
-                    topics,
-                },
-                Err(err) => {
-                    let (message, disconnect) = match &err {
-                        ExternalError::KafkaUnexpectedError(KafkaError::MetadataFetch(_)) => {
-                            (fl!("broker-unreachable"), true)
-                        }
-                        _ => (err.to_string(), false),
-                    };
-                    Message::TopicsError {
+        Task::batch([
+            shown,
+            cosmic::task::future(async move {
+                let backend = KafkaBackend::new(&connection);
+                match backend.list_topics().await {
+                    Ok(topics) => Message::TopicsListed {
                         connection_id,
-                        message,
-                        disconnect,
+                        topics,
+                    },
+                    Err(err) => {
+                        let (message, disconnect) = match &err {
+                            ExternalError::KafkaUnexpectedError(KafkaError::MetadataFetch(_)) => {
+                                (fl!("broker-unreachable"), true)
+                            }
+                            _ => (err.to_string(), false),
+                        };
+                        Message::TopicsError {
+                            connection_id,
+                            message,
+                            disconnect,
+                        }
                     }
                 }
-            }
-        })
+            }),
+        ])
     }
 
     /// Merge listed topics with persisted data and rebuild the tab.
@@ -2365,10 +2376,7 @@ impl AppModel {
         connection_id: isize,
         topics: Vec<KrustTopic>,
     ) -> Task<cosmic::Action<Message>> {
-        let hide = self.status_stop(
-            Some(fl!("topics-listed")),
-            Some(status_bar::StatusBarMode::Info),
-        );
+        let hide = self.status_stop(Some(fl!("topics-listed")), Some(status::StatusMode::Info));
 
         // Persisted favourite/cache flags, keyed by topic name.
         let mut repository = Repository::new();
@@ -2521,14 +2529,17 @@ impl AppModel {
 
         let task = BackendTask::new(TaskVariant::SendMessages, Some(topic_name.clone()), None);
         emit_task(TaskEvent::AddTask(task.clone()));
-        self.status_show(Some(fl!("sending-messages")), None);
+        let shown = self.status_show(Some(fl!("sending-messages")), None);
 
-        cosmic::task::future(async move {
-            let failed = KafkaBackend::new(&connection)
-                .send_messages(&topic_name, &messages, Some(task))
-                .await;
-            Message::SendFinished { multiple, failed }
-        })
+        Task::batch([
+            shown,
+            cosmic::task::future(async move {
+                let failed = KafkaBackend::new(&connection)
+                    .send_messages(&topic_name, &messages, Some(task))
+                    .await;
+                Message::SendFinished { multiple, failed }
+            }),
+        ])
     }
 
     /// Handle a control message from the cache settings dialog.
@@ -2720,21 +2731,24 @@ impl AppModel {
                     return Task::none();
                 };
 
-                self.status_show(Some(fl!("connecting")), None);
+                let shown = self.status_show(Some(fl!("connecting")), None);
 
-                return cosmic::task::future(async move {
-                    let backend = KafkaBackend::new(&connection);
-                    match backend.create_topic(&request).await {
-                        Ok(_) => Message::TopicCreated {
-                            connection_id,
-                            error: None,
-                        },
-                        Err(err) => Message::TopicCreated {
-                            connection_id,
-                            error: Some(err.to_string()),
-                        },
-                    }
-                });
+                return Task::batch([
+                    shown,
+                    cosmic::task::future(async move {
+                        let backend = KafkaBackend::new(&connection);
+                        match backend.create_topic(&request).await {
+                            Ok(_) => Message::TopicCreated {
+                                connection_id,
+                                error: None,
+                            },
+                            Err(err) => Message::TopicCreated {
+                                connection_id,
+                                error: Some(err.to_string()),
+                            },
+                        }
+                    }),
+                ]);
             }
         }
         Task::none()

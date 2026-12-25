@@ -20,7 +20,7 @@ pub mod message_viewer;
 pub mod messages;
 pub mod send_dialog;
 pub mod settings_dialog;
-pub mod status_bar;
+pub mod status;
 pub mod tab_bar;
 pub mod task_manager;
 pub mod text_box;

@@ -1,10 +1,10 @@
-app-title = Cosmic Krust
+app-title = KRust
 app-comment = A Kafka desktop client built with Rust and libcosmic.
 app-keywords =
 about = About
 repository = Repository
 view = View
-welcome = Welcome to COSMIC! ✨
+welcome = Desktop Kafka Client
 page-id = Page { $num }
 git-description = Git commit {$hash} on {$date}
 menu = Menu
