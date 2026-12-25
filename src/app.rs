@@ -160,7 +160,7 @@ pub enum Message {
     /// A topics row was double-clicked.
     TopicsOpenTopic(table::Entity),
     /// Right-click on a topics-table row: records the row's topic as the
-    /// copy target for the context menu.
+    /// target for context-menu actions.
     TopicsItemRightClick(table::Entity),
     /// A topics table category header was clicked.
     TopicsCategorySelect(TopicCategory),
@@ -170,6 +170,9 @@ pub enum Message {
     TopicsToggleFavouritesFilter(bool),
     /// Toggle the favourite state of the selected topic.
     TopicsToggleFavourite,
+    /// Toggle the favourite state of the right-clicked topic, from its
+    /// context menu (right-click does not change the selection).
+    ToggleTopicFavourite,
     /// Open the create topic dialog.
     TopicsCreateTopic,
     /// A message from the create topic dialog.
@@ -845,6 +848,15 @@ impl cosmic::Application for AppModel {
                 if let (Some(connection_id), Some(name)) =
                     (self.active_topics_connection(), selection)
                 {
+                    self.toggle_favourite(connection_id, &name);
+                }
+            }
+
+            Message::ToggleTopicFavourite => {
+                // Context-menu variant: acts on the right-clicked topic, not
+                // the selection (right-click leaves the selection unchanged).
+                let name = self.context_topic_name.clone();
+                if let (Some(connection_id), Some(name)) = (self.active_topics_connection(), name) {
                     self.toggle_favourite(connection_id, &name);
                 }
             }
@@ -2788,6 +2800,7 @@ pub enum MenuAction {
     Shortcuts,
     CopyViewerValue,
     CopyTopicName,
+    ToggleTopicFavourite,
     SelectAll,
     Quit,
 }
@@ -2806,6 +2819,7 @@ impl menu::action::MenuAction for MenuAction {
             MenuAction::Shortcuts => Message::OpenDialog(DialogKind::Shortcuts),
             MenuAction::CopyViewerValue => Message::MessagesViewerCopyValue,
             MenuAction::CopyTopicName => Message::CopyTopicName,
+            MenuAction::ToggleTopicFavourite => Message::ToggleTopicFavourite,
             MenuAction::SelectAll => Message::MessagesSelectAll,
             MenuAction::Quit => Message::Quit,
         }

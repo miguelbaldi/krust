@@ -295,11 +295,18 @@ pub fn view(state: &TopicsTabState) -> Element<'_, Message> {
         .item_context(|_row: &TopicRow| {
             Some(widget::menu::items(
                 &std::collections::HashMap::new(),
-                vec![widget::menu::Item::Button(
-                    fl!("copy-topic-name"),
-                    None,
-                    MenuAction::CopyTopicName,
-                )],
+                vec![
+                    widget::menu::Item::Button(
+                        fl!("copy-topic-name"),
+                        None,
+                        MenuAction::CopyTopicName,
+                    ),
+                    widget::menu::Item::Button(
+                        fl!("toggle-favourite"),
+                        None,
+                        MenuAction::ToggleTopicFavourite,
+                    ),
+                ],
             ))
         })
         .width(Length::Fixed(TOPICS_TABLE_WIDTH))
